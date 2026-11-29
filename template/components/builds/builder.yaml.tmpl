@@ -92,7 +92,9 @@ imagePullSecrets:
 # =============================================================================
 # The buildpacks kpack may use, pinned by tag AND digest.
 # =============================================================================
-# Each the newest release on 2026-11-20 (the upgrade sweep, workspace TODO 742): go 4.23.5,
+# Each the newest release on 2026-11-29: go 4.23.6, nodejs 10.18.0, whose npm-install (2.3.39) is
+# built with Go 1.27.4 and clears the advisories 2.3.38 carried (workspace TODO 808), and web-servers
+# 4.17.0. Before, from the upgrade sweep of 2026-11-20 (workspace TODO 742): go 4.23.5,
 # whose go-dist (2.11.4) offers Go 1.27.4, the fix for GO-2026-6859 (an HTTP/1 server crash
 # in net/http); nodejs 10.17.0, whose node-engine (8.12.3) offers Node 22.23.5, 24.22.3 and
 # 26.13.1; web-servers 4.16.3, whose nginx buildpack (1.3.8)
@@ -108,9 +110,9 @@ metadata:
   name: paketo
 spec:
   sources:
-    - image: docker.io/paketobuildpacks/go:4.23.5@sha256:db78f48f0b6d51607537db04c91e1611cea283bc05e09ab9554ddb9af7b33253
-    - image: docker.io/paketobuildpacks/nodejs:10.17.0@sha256:ba6341b9dee1a3733f912fcf843e4c0e4b251dbf0ea5abdc09a819f2c3015f79
-    - image: docker.io/paketobuildpacks/web-servers:4.16.3@sha256:a01f811143ca2629a1cfb2b053a63de0b845cf6e38d19ca375f2c3d6c62c6e97
+    - image: docker.io/paketobuildpacks/go:4.23.6@sha256:ab3e428983a1925b6e581babc916018e87db5ae40ca829563c8838962e2b7e2f
+    - image: docker.io/paketobuildpacks/nodejs:10.18.0@sha256:55feb034bf6ee1b1f58a808d421c66af1b011c5e4a93b7e44316a4e030ef41b6
+    - image: docker.io/paketobuildpacks/web-servers:4.17.0@sha256:714795cbb1fbf798fe1bb40f9afbb0a06c7b0007e3f402289185fb3e80464e39
 ---
 # =============================================================================
 # Ubuntu 24.04 (Noble): Paketo's current stack.
