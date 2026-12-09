@@ -349,10 +349,39 @@ spec:
                 # kube-prometheus's main branch at every sync, and an expression
                 # set here would stop following it. Every other namespace's
                 # pods still alert.
+                #
+                # kpack's own namespace, builds, where an install's platform
+                # Products build (darkshift-marketing's builds on
+                # infrared-cp-google), takes the same route: a build's pod is
+                # Pending through its init steps, so every build over 15
+                # minutes opened a KubePodNotReady Incident though it
+                # succeeded (workspace TODO 939).
                 - receiver: none
                   matchers:
                     - alertname=~"KubeContainerWaiting|KubePodNotReady"
-                    - namespace=~"builds-.*"
+                    - namespace=~"builds|builds-.*"
+                # A build cache: kpack's claim <image>-cache, in a builds
+                # namespace or infrared-builds. kpack writes a build's new
+                # cache beside the old one, so a cache runs full at the peak
+                # of a build and frees itself when the build ends. A full
+                # cache only makes the next build slower; no build has failed
+                # of it. On infrared-cp-google, 82 critical Incidents in a
+                # month, 34 of them after the caches grew to 4 GiB (workspace
+                # TODO 557 and 943), each one investigated.
+                - receiver: none
+                  matchers:
+                    - alertname="KubePersistentVolumeFillingUp"
+                    - namespace=~"builds|builds-.*|infrared-builds"
+                    - persistentvolumeclaim=~".+-cache"
+                # A scrape object named scrape-proof is a proof, empty by
+                # design: it shows a namespace's scrape objects reach (or do
+                # not reach) vmagent, and has nothing to scrape, so its pool
+                # always has no targets (gitops's security rig; workspace
+                # TODO 942, darkshiftio/gitops #76).
+                - receiver: none
+                  matchers:
+                    - alertname="ScrapePoolHasNoTargets"
+                    - scrape_job=~"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*"
             receivers:
               - name: infrared-platform
                 webhook_configs:
@@ -718,6 +747,16 @@ spec:
             # still catch the harm a runaway writer would do, and the caps
             # above bound it; TooHighChurnRate, over 5 minutes, stays.
             TooHighChurnRate24h:
+              enabled: false
+            # The chart's KubeJobFailed fires while a failed Job exists, and a
+            # CronJob keeps its failed Jobs (failedJobsHistoryLimit), so one
+            # failed run held an Incident open for weeks after every later
+            # run passed, and its remedy was a person's kubectl delete
+            # (workspace TODO 940: 56 Incidents on infrared-cp-google). Off
+            # here; the VMRule infrared-kubernetes below fires it again, by
+            # the same name, for a Job no CronJob owns, and for a CronJob's
+            # Job only while it is that CronJob's newest.
+            KubeJobFailed:
               enabled: false
             # Rules that fired and resolved within minutes, many times over:
             # on saas, in the two weeks to 2026-11-24, NodeSystemSaturation
@@ -1413,6 +1452,42 @@ spec:
                       annotations:
                         summary: "A remote write of this install's vmagent ({{ `{{ $labels.url }}` }}) has been refused for 15 minutes: the plane's token, or the store."
 [[- end ]]
+          # KubeJobFailed, in place of the chart's (defaultRules, above). A Job
+          # no CronJob owns alerts while it stands failed, as before. A
+          # CronJob's Job alerts only while it is the newest Job that CronJob
+          # started, so the next run's start ends it and a later run that
+          # fails fires it again. No infrared_platform label and the Job's
+          # own namespace, so an org's Job takes the org's route, as the
+          # chart's did. The platform label keeps it to this install's own
+          # series.
+          - apiVersion: operator.victoriametrics.com/v1beta1
+            kind: VMRule
+            metadata:
+              name: infrared-kubernetes
+              namespace: monitoring
+            spec:
+              groups:
+                - name: infrared-kubernetes
+                  rules:
+                    - alert: KubeJobFailed
+                      expr: |-
+                        (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
+                        unless on (namespace, job_name)
+                          kube_job_owner{job="kube-state-metrics", owner_kind="CronJob", platform="[[ $platform ]]"}
+                        or
+                        (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
+                        and on (namespace, job_name)
+                        (
+                            max by (namespace, job_name, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind="CronJob", platform="[[ $platform ]]"})
+                          == on (namespace, owner_name) group_left ()
+                            max by (namespace, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind="CronJob", platform="[[ $platform ]]"})
+                        )
+                      for: 15m
+                      labels:
+                        severity: warning
+                      annotations:
+                        summary: Job failed to complete.
+                        description: "Job {{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.job_name }}` }} failed to complete. A CronJob's Job alerts only while it is that CronJob's newest: the next run's start ends the alert."
           # The Fleet dashboard (infrared-docs-internal ADR 0044, P10): every
           # platform's numbers side by side, hosted's own and each Mac's stack
           # that pushes to this store through infrared-api's write path, by the
