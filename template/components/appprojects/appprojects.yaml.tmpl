@@ -120,3 +120,31 @@ stringData:
   url: ghcr.io/cloudflare/origin-ca-issuer-charts
   enableOCI: "true"
 [[- end ]]
+[[- if and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges ]]
+---
+# zone-edges: each workload cluster's own edge (ZoneEdges, infrared-docs-internal
+# ADR 0104 D2), Envoy Gateway and components/zone-edge, on those clusters alone
+# and in envoy-gateway-system alone, apart from platform, which deploys to this
+# cluster only. Envoy Gateway's charts bring its CRDs, the Gateway API's, a
+# GatewayClass and its cluster roles and webhooks.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: zone-edges
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+spec:
+  description: Each workload cluster's own edge, for zones on it
+  sourceRepos:
+    - [[ .GitopsRepoURL ]]
+    - docker.io/envoyproxy
+  destinations:
+[[- range .ZoneEdges ]]
+    - name: [[ .Cluster ]]
+      namespace: envoy-gateway-system
+[[- end ]]
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+[[- end ]]

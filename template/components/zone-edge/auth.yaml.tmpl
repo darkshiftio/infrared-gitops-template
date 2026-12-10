@@ -1,0 +1,183 @@
+[[- if and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges -]]
+# =============================================================================
+# edge-auth: a zone's sign-in check, relayed to Infrared's API.
+# =============================================================================
+# A zone behind sign-in carries a SecurityPolicy whose ext auth asks a Service
+# before every request (Infrared's generic chart). On the management cluster
+# that is Infrared's API itself; here it is edge-auth, which Infrared names in
+# the zone's values file (preview.authService) and lets the zone's namespace
+# reach with a ReferenceGrant in this namespace that it writes.
+#
+# Envoy asks with the visitor's method, Host and cookies, at
+# /v1/auth/preview/envoy followed by the visitor's path and query. edge-auth
+# asks the same question of the API at https://[[ .InfraredHost ]]/api/v1/auth/preview,
+# as Traefik's forwardAuth does: a GET with no body, the visitor's host in
+# X-Forwarded-Host, their path and query in X-Forwarded-Uri, and their
+# cookies. The visitor's Host cannot go to the API itself: through Cloudflare
+# it would reach the zone again. The API's answer goes back to Envoy whole: 200
+# lets the visit through; its redirects, with any cookie they set, and 403 go
+# to the visitor. The visitor's Authorization belongs to the zone and is
+# dropped. If the API cannot be reached, Envoy refuses the visit.
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: edge-auth
+  namespace: envoy-gateway-system
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log stderr warn;
+    events {
+      worker_connections 1024;
+    }
+    http {
+      client_body_temp_path /tmp/client_body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      access_log off;
+      server_tokens off;
+      # The cluster's DNS, so the API's address is looked up again as it
+      # changes, never only at start.
+      resolver kube-dns.kube-system.svc.cluster.local valid=60s ipv6=off;
+      # The visitor's path and query: what Envoy sent after the prefix.
+      map $request_uri $ir_uri {
+        "~^/v1/auth/preview/envoy(?<rest>/.*)$" $rest;
+        default /;
+      }
+      server {
+        listen 8080;
+        location = /healthz {
+          return 200;
+        }
+        location /v1/auth/preview/envoy {
+          set $ir_api [[ printf "https://%s" .InfraredHost ]];
+          rewrite ^ /api/v1/auth/preview? break;
+          proxy_method GET;
+          proxy_pass_request_body off;
+          proxy_set_header Content-Length "";
+          proxy_set_header Host [[ .InfraredHost ]];
+          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Uri $ir_uri;
+          proxy_set_header X-Forwarded-Proto https;
+          proxy_set_header Authorization "";
+          proxy_ssl_server_name on;
+          proxy_ssl_name [[ .InfraredHost ]];
+          proxy_ssl_verify on;
+          proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+          proxy_redirect off;
+          proxy_intercept_errors off;
+          proxy_connect_timeout 5s;
+          proxy_read_timeout 10s;
+          proxy_pass $ir_api;
+        }
+        location / {
+          return 404;
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-auth
+  namespace: envoy-gateway-system
+  labels:
+    app.kubernetes.io/name: edge-auth
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: edge-auth
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: edge-auth
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: edge-auth
+                topologyKey: kubernetes.io/hostname
+      # edge-auth never talks to the Kubernetes API.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          # nginx-unprivileged 1.30.6-alpine, by digest.
+          image: docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+          args:
+            - nginx
+            - -c
+            - /etc/edge-auth/nginx.conf
+            - -g
+            - daemon off;
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/edge-auth
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: edge-auth
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-auth
+  namespace: envoy-gateway-system
+  labels:
+    app.kubernetes.io/name: edge-auth
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: edge-auth
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+[[- else -]]
+# No workload cluster has an edge of its own (ADR 0104 D2): no edge-auth.
+[[- end ]]

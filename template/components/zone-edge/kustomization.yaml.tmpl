@@ -1,0 +1,17 @@
+[[- if and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges -]]
+# A workload cluster's own edge (infrared-docs-internal ADR 0104 D2, ADR 0068
+# D11): what each of ZoneEdges' clusters runs in envoy-gateway-system, the
+# Application zone-edge-<cluster> (registry/clusters/[[ .ClusterName ]]/components/zone-edges.yaml).
+# The same files for every such cluster: its tunnel's UUID is the one thing
+# that differs, and the Application patches it into cloudflared's arguments.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - gateway.yaml
+  - tunnel.yaml
+  - auth.yaml
+[[- else -]]
+# No workload cluster has an edge of its own (the operator's
+# INFRARED_EDGE_WORKLOAD_CLUSTERS, ADR 0104 D2), so this component holds no
+# objects and no Application points at it.
+[[- end ]]

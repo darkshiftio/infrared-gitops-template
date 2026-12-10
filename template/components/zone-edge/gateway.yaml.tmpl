@@ -1,0 +1,80 @@
+[[- if and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges -]]
+# =============================================================================
+# The zone edge's Gateway: zones on this workload cluster, at their addresses
+# under [[ .PlatformDomain ]].
+# =============================================================================
+# Envoy runs as two replicas behind the ClusterIP Service edge, on no node's
+# ports and behind no load balancer: cloudflared (tunnel.yaml) is the only way
+# in. The visitor's TLS ends at Cloudflare, and cloudflared reaches Envoy over
+# plain HTTP inside the cluster, so the listener needs no certificate and the
+# cluster no cert-manager. The listener keeps the name https, the section a
+# zone's HTTPRoute names (Infrared's generic chart, gateway.sectionName), so a
+# zone's values file reads the same on either cluster.
+#
+# Routes attach from a zone's namespace only (the label infrared.darkshift.io/zone,
+# which a zone's Application gives its namespace). *.[[ .PlatformDomain ]]
+# matches a name at any depth, an org's label included
+# (<zone>.<org label>.[[ .PlatformDomain ]]). A zone's own addresses outside the
+# platform domain are served on the management cluster's edge alone.
+#
+# Every Gateway API default is written out, so Argo CD compares like with like.
+# =============================================================================
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: edge
+  namespace: envoy-gateway-system
+  annotations:
+    # Before the GatewayClass that names it, so no Gateway of the class is
+    # ever given the default proxy (a Deployment behind a LoadBalancer).
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 2
+      # A fixed name, edge: cloudflared sends every request there.
+      envoyService:
+        name: edge
+        type: ClusterIP
+  logging:
+    level:
+      default: warn
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: edge
+    namespace: envoy-gateway-system
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  namespace: envoy-gateway-system
+spec:
+  gatewayClassName: edge
+  listeners:
+    - name: https
+      protocol: HTTP
+      port: 80
+      hostname: [[ printf "*.%s" .PlatformDomain | quote ]]
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: infrared.darkshift.io/zone
+                operator: Exists
+[[- else -]]
+# No workload cluster has an edge of its own (ADR 0104 D2): no Gateway.
+[[- end ]]

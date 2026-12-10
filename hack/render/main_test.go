@@ -1776,3 +1776,123 @@ func TestPrivateEdge(t *testing.T) {
 		}
 	}
 }
+
+// Each workload cluster's own edge (infrared-docs-internal ADR 0104 D2): the
+// operator hands ZoneEdges by its Go name, absent is none; they need a gateway
+// edge with a platform domain and Infrared's own name, and no private edge;
+// each names a workload cluster once, in order, never the management cluster,
+// with a tunnel of its own. Rendered, each cluster gets Envoy Gateway and
+// components/zone-edge on it by name, in the AppProject zone-edges, with its
+// tunnel patched into cloudflared; edge-auth asks Infrared's API at its own
+// name; and without them no file of it holds an object.
+func TestZoneEdges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.json")
+	if err := os.WriteFile(path, []byte(`{"clusterName": "c1", "Edge": "gateway", "PlatformDomain": "darkshift.cloud", "InfraredHost": "infrared.darkshift.io", "ZoneEdges": [{"Cluster": "zone-a", "TunnelID": "0a1b2c3d-1111-4222-8333-444455556666"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var loaded Data
+	if err := mergeDataFile(&loaded, path); err != nil || len(loaded.ZoneEdges) != 1 || loaded.ZoneEdges[0].Cluster != "zone-a" {
+		t.Fatalf("loaded ZoneEdges %+v, %v", loaded.ZoneEdges, err)
+	}
+	const (
+		tunnelA = "0a1b2c3d-1111-4222-8333-444455556666"
+		tunnelB = "0b1b2c3d-1111-4222-8333-444455556666"
+		mgmt    = "6ff42ae2-765d-4adf-8112-31c55c1551ef"
+	)
+	base := Data{ClusterName: "c1", ClusterFlavor: "k3s", GitopsRepoURL: "https://github.com/acme/gitops",
+		DefaultBranch: "main", InfraredChartRepo: "ghcr.io/darkshiftio/charts", InfraredChartVersion: "0.1.0",
+		InfraredNamespace: "infrared", TemplateVersion: "v0.1.0", Edge: "gateway", PlatformDomain: "darkshift.cloud",
+		InfraredHost: "infrared.darkshift.io", TunnelID: mgmt}
+	two := []ZoneEdge{{Cluster: "zone-a", TunnelID: tunnelA}, {Cluster: "zone-b", TunnelID: tunnelB}}
+	for _, c := range []struct {
+		name          string
+		change        func(*Data)
+		wantValidated bool
+	}{
+		{"none", func(*Data) {}, true},
+		{"two", func(d *Data) { d.ZoneEdges = two }, true},
+		{"on Traefik", func(d *Data) { d.Edge, d.TunnelID, d.ZoneEdges = "traefik", "", two }, false},
+		{"without a platform domain", func(d *Data) { d.PlatformDomain, d.ZoneEdges = "", two }, false},
+		{"without Infrared's name", func(d *Data) { d.InfraredHost, d.ZoneEdges = "", two }, false},
+		{"with the private edge", func(d *Data) { d.TunnelID, d.PrivateEdge, d.ZoneEdges = "", true, two }, false},
+		{"out of order", func(d *Data) { d.ZoneEdges = []ZoneEdge{two[1], two[0]} }, false},
+		{"twice", func(d *Data) { d.ZoneEdges = []ZoneEdge{two[0], two[0]} }, false},
+		{"the management cluster", func(d *Data) { d.ZoneEdges = []ZoneEdge{{Cluster: "c1", TunnelID: tunnelA}} }, false},
+		{"a name past 24", func(d *Data) { d.ZoneEdges = []ZoneEdge{{Cluster: strings.Repeat("a", 25), TunnelID: tunnelA}} }, false},
+		{"a tunnel in capitals", func(d *Data) { d.ZoneEdges = []ZoneEdge{{Cluster: "zone-a", TunnelID: strings.ToUpper(tunnelA)}} }, false},
+		{"the management cluster's tunnel", func(d *Data) { d.ZoneEdges = []ZoneEdge{{Cluster: "zone-a", TunnelID: mgmt}} }, false},
+	} {
+		d := base
+		c.change(&d)
+		if err := validate(d); (err == nil) != c.wantValidated {
+			t.Errorf("%s: validate = %v, want validated %t", c.name, err, c.wantValidated)
+		}
+	}
+
+	files := []string{"registry/clusters/c1/components/zone-edges.yaml", "components/zone-edge/kustomization.yaml",
+		"components/zone-edge/gateway.yaml", "components/zone-edge/tunnel.yaml", "components/zone-edge/auth.yaml"}
+	render := func(d Data) map[string]string {
+		t.Helper()
+		out := filepath.Join(t.TempDir(), "out")
+		if _, err := Render(filepath.Join("..", "..", "template"), out, d); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, f := range append(files, "components/appprojects/appprojects.yaml") {
+			b, err := os.ReadFile(filepath.Join(out, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got[f] = string(b)
+		}
+		return got
+	}
+	plain := render(base)
+	for _, f := range files {
+		for l := range strings.SplitSeq(plain[f], "\n") {
+			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+				t.Errorf("without zone edges %s holds %q", f, l)
+				break
+			}
+		}
+	}
+	if strings.Contains(plain["components/appprojects/appprojects.yaml"], "zone-edges") {
+		t.Error("without zone edges the AppProject zone-edges is rendered")
+	}
+	with := base
+	with.ZoneEdges = two
+	got := render(with)
+	apps := got["registry/clusters/c1/components/zone-edges.yaml"]
+	for _, z := range two {
+		for _, want := range []string{
+			"name: zone-edge-" + z.Cluster + "-envoy-gateway\n",
+			"name: zone-edge-" + z.Cluster + "\n",
+			"    name: " + z.Cluster + "\n    namespace: envoy-gateway-system\n",
+			"              value: " + z.TunnelID + "\n",
+		} {
+			if !strings.Contains(apps, want) {
+				t.Errorf("zone-edges.yaml lacks %q", want)
+			}
+		}
+		if !strings.Contains(got["components/appprojects/appprojects.yaml"], "    - name: "+z.Cluster+"\n      namespace: envoy-gateway-system\n") {
+			t.Errorf("the AppProject zone-edges lacks %s", z.Cluster)
+		}
+	}
+	if strings.Count(apps, "project: zone-edges\n") != 4 || strings.Contains(apps, mgmt) {
+		t.Errorf("zone-edges.yaml: every Application in zone-edges, and never the management cluster's tunnel:\n%s", apps)
+	}
+	if !strings.Contains(got["components/zone-edge/tunnel.yaml"], "            - ZONE_EDGE_TUNNEL\n") ||
+		!strings.Contains(got["components/zone-edge/tunnel.yaml"], "service: http://edge.envoy-gateway-system.svc.cluster.local:80") {
+		t.Errorf("tunnel.yaml: cloudflared's fifth argument is the placeholder, and it reaches Envoy's Service:\n%s", got["components/zone-edge/tunnel.yaml"])
+	}
+	if !strings.Contains(got["components/zone-edge/gateway.yaml"], "hostname: \"*.darkshift.cloud\"") {
+		t.Error("gateway.yaml: the listener takes *.darkshift.cloud")
+	}
+	auth := got["components/zone-edge/auth.yaml"]
+	for _, want := range []string{"set $ir_api https://infrared.darkshift.io;", "proxy_set_header X-Forwarded-Host $host;",
+		"rewrite ^ /api/v1/auth/preview? break;", "proxy_set_header Authorization \"\";", "proxy_ssl_verify on;"} {
+		if !strings.Contains(auth, want) {
+			t.Errorf("auth.yaml lacks %q", want)
+		}
+	}
+}
