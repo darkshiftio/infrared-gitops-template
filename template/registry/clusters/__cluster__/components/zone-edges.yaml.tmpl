@@ -1,0 +1,116 @@
+[[- if and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges -]]
+# Each workload cluster's own edge (infrared-docs-internal ADR 0104 D2, ADR
+# 0068 D11), for ZoneEdges' clusters: Envoy Gateway (wave 11) and the edge
+# itself, components/zone-edge (wave 13), on the cluster by its name in Argo CD,
+# in the AppProject zone-edges (components/appprojects). Zones there answer at
+# their addresses under [[ .PlatformDomain ]] through the cluster's own Cloudflare
+# Tunnel, and never through this cluster's edge.
+[[- range .ZoneEdges ]]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: zone-edge-[[ .Cluster ]]-envoy-gateway
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+    infrared.darkshift.io/layer: edge
+    infrared.darkshift.io/cluster: [[ .Cluster ]]
+  annotations:
+    argocd.argoproj.io/sync-wave: "11"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: zone-edges
+  sources:
+    - repoURL: docker.io/envoyproxy
+      chart: gateway-crds-helm
+      targetRevision: v1.9.4
+      helm:
+        releaseName: envoy-gateway-crds
+        valuesObject:
+          crds:
+            gatewayAPI:
+              enabled: true
+            envoyGateway:
+              enabled: true
+    - repoURL: docker.io/envoyproxy
+      chart: gateway-helm
+      targetRevision: v1.9.4
+      helm:
+        releaseName: envoy-gateway
+        skipCrds: true
+        valuesObject:
+          crds:
+            enabled: false
+  destination:
+    name: [[ .Cluster ]]
+    namespace: envoy-gateway-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: zone-edge-[[ .Cluster ]]
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+    infrared.darkshift.io/layer: edge
+    infrared.darkshift.io/cluster: [[ .Cluster ]]
+  annotations:
+    argocd.argoproj.io/sync-wave: "13"
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: zone-edges
+  source:
+    repoURL: [[ $.GitopsRepoURL ]]
+    targetRevision: [[ $.DefaultBranch ]]
+    path: components/zone-edge
+    kustomize:
+      patches:
+        # The cluster's own tunnel, cloudflared's fifth argument.
+        - target:
+            kind: Deployment
+            name: cloudflared
+          patch: |-
+            - op: replace
+              path: /spec/template/spec/containers/0/args/4
+              value: [[ .TunnelID ]]
+  destination:
+    name: [[ .Cluster ]]
+    namespace: envoy-gateway-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+[[- end ]]
+[[- else -]]
+# No workload cluster has an edge of its own (the operator's
+# INFRARED_EDGE_WORKLOAD_CLUSTERS, infrared-docs-internal ADR 0104 D2), so
+# this file holds no objects.
+[[- end ]]

@@ -1,0 +1,144 @@
+[[- if and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges -]]
+# =============================================================================
+# cloudflared: the zone edge's Cloudflare Tunnel.
+# =============================================================================
+# A locally managed tunnel of this cluster's own, never the management
+# cluster's: its UUID is the last argument below, which the Application
+# zone-edge-<cluster> patches in, and its credentials file is the Secret
+# cloudflared-credentials, key credentials.json, which Infrared copies here
+# from the management cluster (infrared-platform-tokens, key
+# cloudflare-tunnel-credentials-<cluster>); nothing in git holds it.
+#
+# Its routes: *.[[ .PlatformDomain ]] to Envoy's Service edge over plain HTTP,
+# each request by its own name; anything else 404. A zone's name reaches this
+# tunnel once its record, or the wildcard's, is a proxied CNAME to
+# <tunnel UUID>.cfargotunnel.com, made by a person: nothing here writes DNS.
+#
+# Two replicas, never on one node, so a node that goes takes one and none of
+# the names. cloudflared reads its config only at start.
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cloudflared
+  namespace: envoy-gateway-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  config.yaml: |
+    credentials-file: /etc/cloudflared/credentials/credentials.json
+    metrics: 0.0.0.0:2000
+    no-autoupdate: true
+    ingress:
+      - hostname: [[ printf "*.%s" .PlatformDomain | quote ]]
+        service: http://edge.envoy-gateway-system.svc.cluster.local:80
+      - service: http_status:404
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudflared
+  namespace: envoy-gateway-system
+  labels:
+    app.kubernetes.io/name: cloudflared
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cloudflared
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cloudflared
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: cloudflared
+              topologyKey: kubernetes.io/hostname
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cloudflared
+          # cloudflared 2026.10.5, as components/edge pins it.
+          image: docker.io/cloudflare/cloudflared:2026.10.5@sha256:1b1d34d0a9c0bfca9de72db8460d328db3f19edd2b96169114e3e893a97bbe53
+          # The fifth argument is the tunnel's UUID, which the Application
+          # replaces (zone-edges.yaml); ZONE_EDGE_TUNNEL names no tunnel.
+          args:
+            - tunnel
+            - --config
+            - /etc/cloudflared/config/config.yaml
+            - run
+            - ZONE_EDGE_TUNNEL
+          ports:
+            - name: metrics
+              containerPort: 2000
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: metrics
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /ready
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/cloudflared/config
+              readOnly: true
+            - name: credentials
+              mountPath: /etc/cloudflared/credentials
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: cloudflared
+        - name: credentials
+          secret:
+            secretName: cloudflared-credentials
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cloudflared
+  namespace: envoy-gateway-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cloudflared
+[[- else -]]
+# No workload cluster has an edge of its own (ADR 0104 D2): no cloudflared.
+[[- end ]]

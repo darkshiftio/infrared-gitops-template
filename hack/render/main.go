@@ -139,6 +139,18 @@ type Data struct {
 	// *.<label>.<PlatformDomain> for each label too. The operator hands them
 	// sorted, each once; empty, it leaves them out of the data.
 	OrgLabels []string `json:"OrgLabels,omitempty"`
+	// ZoneEdges are the workload clusters that serve zones' addresses through
+	// an edge of their own (infrared-docs-internal ADR 0104 D2, ADR 0068
+	// D11): each gets, from this repo, Envoy Gateway, a Gateway that takes
+	// *.<PlatformDomain> from zone namespaces, cloudflared on its own
+	// Cloudflare Tunnel, and edge-auth, which relays Envoy's sign-in check to
+	// Infrared's API at InfraredHost (components/zone-edge,
+	// registry/clusters/<ClusterName>/components/zone-edges.yaml). The
+	// operator's INFRARED_EDGE_WORKLOAD_CLUSTERS hands them, sorted by
+	// cluster, on a gateway edge with a PlatformDomain and an InfraredHost
+	// and without PrivateEdge; empty, it leaves them out of the data and
+	// nothing renders.
+	ZoneEdges []ZoneEdge `json:"ZoneEdges,omitempty"`
 	// TunnelPublish is spec.tunnel.publish with TunnelMode beside: the
 	// Gateway edge carries external-dns's target annotation under both
 	// prefixes (external-dns.alpha.kubernetes.io/ and external-dns.kubernetes.io/),
@@ -551,6 +563,15 @@ type PostgresArchive struct {
 
 // Telemetry is where an install without the metrics stack sends its numbers,
 // and the platform label they carry (ADR 0044).
+// ZoneEdge is one workload cluster with an edge of its own: its Cluster's
+// name, which Argo CD knows it by, and the UUID of its Cloudflare Tunnel,
+// whose credentials file Infrared copies to the cluster as the Secret
+// envoy-gateway-system/cloudflared-credentials.
+type ZoneEdge struct {
+	Cluster  string `json:"Cluster"`
+	TunnelID string `json:"TunnelID"`
+}
+
 type Telemetry struct {
 	URL      string `json:"URL"`
 	Platform string `json:"Platform"`
@@ -1076,6 +1097,7 @@ func validate(d Data) error {
 	errs = append(errs, validateTunnel(d)...)
 	errs = append(errs, validateSignInPrivate(d)...)
 	errs = append(errs, validateOrgLabels(d)...)
+	errs = append(errs, validateZoneEdges(d)...)
 	errs = append(errs, validateEdgeProof(d)...)
 	errs = append(errs, validatePrivateEdge(d)...)
 	for name, v := range map[string]string{"PlatformDomain": d.PlatformDomain, "InfraredHost": d.InfraredHost} {
@@ -1358,6 +1380,44 @@ func validateOrgLabels(d Data) []error {
 			errs = append(errs, fmt.Errorf("OrgLabels: %q is listed twice", l))
 		}
 		seen[l] = true
+	}
+	return errs
+}
+
+// validateZoneEdges checks ZoneEdges as the operator hands them (ADR 0104
+// D2): only on a gateway edge with a PlatformDomain, which the zone edges
+// serve, and an InfraredHost, which their sign-in check asks, and never with
+// PrivateEdge, which keeps every name inside the management cluster; each a
+// workload cluster's name, a DNS label of at most 24 characters that is not
+// ClusterName, listed once and in order, with a lower-case tunnel UUID that
+// is not the management cluster's own.
+func validateZoneEdges(d Data) []error {
+	if len(d.ZoneEdges) == 0 {
+		return nil
+	}
+	var errs []error
+	if d.Edge != "gateway" || d.PlatformDomain == "" || d.InfraredHost == "" || d.PrivateEdge {
+		errs = append(errs, errors.New("ZoneEdges needs Edge gateway, a PlatformDomain and an InfraredHost, and no PrivateEdge: a zone edge serves the platform domain and asks Infrared's API at its own name"))
+	}
+	seen := map[string]bool{}
+	for i, z := range d.ZoneEdges {
+		switch {
+		case !dnsLabel.MatchString(z.Cluster) || len(z.Cluster) > 24:
+			errs = append(errs, fmt.Errorf("ZoneEdges: cluster %q must be a Cluster's name, a DNS label of at most 24 characters", z.Cluster))
+		case z.Cluster == d.ClusterName:
+			errs = append(errs, fmt.Errorf("ZoneEdges: %q is the management cluster, whose edge is components/edge", z.Cluster))
+		case seen[z.Cluster]:
+			errs = append(errs, fmt.Errorf("ZoneEdges: %q is listed twice", z.Cluster))
+		case i > 0 && d.ZoneEdges[i-1].Cluster > z.Cluster:
+			errs = append(errs, fmt.Errorf("ZoneEdges: %q comes after %q: the operator hands them sorted", z.Cluster, d.ZoneEdges[i-1].Cluster))
+		}
+		seen[z.Cluster] = true
+		switch {
+		case !tunnelID.MatchString(z.TunnelID):
+			errs = append(errs, fmt.Errorf("ZoneEdges: %q's tunnel %q must be a Cloudflare Tunnel's UUID, lower case", z.Cluster, z.TunnelID))
+		case z.TunnelID == d.TunnelID:
+			errs = append(errs, fmt.Errorf("ZoneEdges: %q's tunnel is the management cluster's own: each edge holds a tunnel of its own", z.Cluster))
+		}
 	}
 	return errs
 }
