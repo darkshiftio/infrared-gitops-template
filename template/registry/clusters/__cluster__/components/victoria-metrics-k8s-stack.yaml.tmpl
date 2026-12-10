@@ -4902,6 +4902,52 @@ spec:
                     }
                   ]
                 }
+          # Requests an app counts itself, per zone, for the zones the edge never
+          # sees (an internal-only app reached through Infrared's UI): the API
+          # reads them where the edge has no series (rollout flag
+          # zoneRequestMetrics). The platform's object, in monitoring, never a
+          # tenant's (workspace TODO 787): it carries no credentials and follows
+          # no redirect. Only a zone's Service that asks for it, with the
+          # annotation prometheus.io/scrape "true", on its port named http at
+          # /metrics. Only the request counter and duration histogram are kept,
+          # with the zone as a label set here, never the app's (honorLabels
+          # off); a target over the sample limit is dropped whole.
+          - apiVersion: operator.victoriametrics.com/v1beta1
+            kind: VMServiceScrape
+            metadata:
+              name: zone-apps
+              namespace: monitoring
+            spec:
+              namespaceSelector:
+                any: true
+              selector: {}
+              attach_metadata:
+                namespace: true
+              sampleLimit: 5000
+              seriesLimit: 20000
+              endpoints:
+                - port: http
+                  path: /metrics
+                  scheme: http
+                  interval: 30s
+                  scrapeTimeout: 5s
+                  follow_redirects: false
+                  max_scrape_size: 4MiB
+                  honorLabels: false
+                  relabelConfigs:
+                    - action: keep
+                      sourceLabels: [__meta_kubernetes_namespace_label_infrared_darkshift_io_zone]
+                      regex: .+
+                    - action: keep
+                      sourceLabels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
+                      regex: "true"
+                    - action: replace
+                      sourceLabels: [__meta_kubernetes_namespace]
+                      targetLabel: infrared_zone
+                  metricRelabelConfigs:
+                    - action: keep
+                      sourceLabels: [__name__]
+                      regex: http_requests_total|http_request_duration_seconds_(bucket|count|sum)
 [[- if eq .Edge "gateway" ]]
           # Requests at the edge, per zone: Envoy's own metrics for the upstream
           # of every HTTPRoute (httproute/<zone>/<route>/rule/<n>), so an app
