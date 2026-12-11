@@ -1,0 +1,58 @@
+[[- if and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges -]]
+# =============================================================================
+# infrared-metrics-reader: the management cluster's view of this cluster's
+# kube-state-metrics (workspace TODO 972).
+# =============================================================================
+# The SLO rules Infrared writes for every zone read kube-state-metrics' series
+# by the zone's namespace, and they are evaluated on the management cluster.
+# The operator copies this ServiceAccount's token there and has its vmagent
+# scrape kube-state-metrics through this cluster's API server, at
+# /api/v1/namespaces/infrared-metrics/services/kube-state-metrics:http/proxy/metrics,
+# labelling each series with this cluster's name. The token can read that one
+# Service through the proxy and nothing else: no Secret, no pod, no other
+# Service, and nothing to write.
+# =============================================================================
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: infrared-metrics-reader
+  namespace: infrared-metrics
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: infrared-metrics-reader
+  namespace: infrared-metrics
+  annotations:
+    kubernetes.io/service-account.name: infrared-metrics-reader
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: infrared-metrics-reader
+  namespace: infrared-metrics
+rules:
+  # The proxy's name is the Service's with its port, as the path gives it.
+  - apiGroups: [""]
+    resources: ["services/proxy"]
+    resourceNames: ["kube-state-metrics:http"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: infrared-metrics-reader
+  namespace: infrared-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: infrared-metrics-reader
+subjects:
+  - kind: ServiceAccount
+    name: infrared-metrics-reader
+    namespace: infrared-metrics
+[[- else -]]
+# No workload cluster has an edge of its own, so this file holds no objects.
+[[- end ]]

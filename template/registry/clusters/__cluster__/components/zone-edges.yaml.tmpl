@@ -1,7 +1,8 @@
 [[- if and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges -]]
 # Each workload cluster's own edge (infrared-docs-internal ADR 0104 D2, ADR
 # 0068 D11), for ZoneEdges' clusters: Envoy Gateway (wave 11) and the edge
-# itself, components/zone-edge (wave 13), on the cluster by its name in Argo CD,
+# itself, components/zone-edge (wave 13), and kube-state-metrics with
+# components/zone-metrics (wave 12), on the cluster by its name in Argo CD,
 # in the AppProject zone-edges (components/appprojects). Zones there answer at
 # their addresses under [[ .PlatformDomain ]] through the cluster's own Cloudflare
 # Tunnel, and never through this cluster's edge.
@@ -94,6 +95,72 @@ spec:
   destination:
     name: [[ .Cluster ]]
     namespace: envoy-gateway-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: zone-metrics-[[ .Cluster ]]
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+    infrared.darkshift.io/layer: edge
+    infrared.darkshift.io/cluster: [[ .Cluster ]]
+  annotations:
+    argocd.argoproj.io/sync-wave: "12"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: zone-edges
+  # kube-state-metrics, the version the management cluster's own metrics
+  # stack runs, and components/zone-metrics: the ServiceAccount whose token
+  # the operator copies here so this cluster's vmagent scrapes it through the
+  # workload cluster's API server (workspace TODO 972). Its series carry the
+  # zones' namespaces, which the SLO rules here match on.
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-state-metrics
+      targetRevision: 8.6.0
+      helm:
+        releaseName: kube-state-metrics
+        valuesObject:
+          fullnameOverride: kube-state-metrics
+          # The proxy reaches it at the port named http.
+          service:
+            port: 8080
+          # On the cluster's own nodes: the tenants' pool is tainted for zones.
+          securityContext:
+            enabled: true
+          containerSecurityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+    - repoURL: [[ $.GitopsRepoURL ]]
+      targetRevision: [[ $.DefaultBranch ]]
+      path: components/zone-metrics
+  destination:
+    name: [[ .Cluster ]]
+    namespace: infrared-metrics
   syncPolicy:
     automated:
       prune: true
