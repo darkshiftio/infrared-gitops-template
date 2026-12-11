@@ -1831,6 +1831,7 @@ func TestZoneEdges(t *testing.T) {
 
 	files := []string{"registry/clusters/c1/components/zone-edges.yaml", "components/zone-edge/kustomization.yaml",
 		"components/zone-edge/gateway.yaml", "components/zone-edge/tunnel.yaml", "components/zone-edge/auth.yaml",
+		"components/zone-edge/edge-auth.conf",
 		"components/zone-metrics/kustomization.yaml", "components/zone-metrics/reader.yaml"}
 	render := func(d Data) map[string]string {
 		t.Helper()
@@ -1901,11 +1902,16 @@ func TestZoneEdges(t *testing.T) {
 	if !strings.Contains(got["components/zone-edge/gateway.yaml"], "hostname: \"*.darkshift.cloud\"") {
 		t.Error("gateway.yaml: the listener takes *.darkshift.cloud")
 	}
-	auth := got["components/zone-edge/auth.yaml"]
+	// edge-auth's ConfigMap is kustomize's, named by its contents, so a change to nginx.conf rolls the pods.
+	if k := got["components/zone-edge/kustomization.yaml"]; !strings.Contains(k, "configMapGenerator:\n  - name: edge-auth\n") ||
+		!strings.Contains(k, "      - nginx.conf=edge-auth.conf\n") || strings.Contains(got["components/zone-edge/auth.yaml"], "kind: ConfigMap") {
+		t.Errorf("zone-edge: edge-auth's ConfigMap comes from configMapGenerator alone:\n%s", k)
+	}
+	auth := got["components/zone-edge/edge-auth.conf"]
 	for _, want := range []string{"set $ir_api https://infrared.darkshift.io;", "proxy_set_header X-Forwarded-Host $host;",
 		"rewrite ^ /api/v1/auth/preview? break;", "proxy_set_header Authorization \"\";", "proxy_ssl_verify on;", "proxy_ssl_verify_depth 4;"} {
 		if !strings.Contains(auth, want) {
-			t.Errorf("auth.yaml lacks %q", want)
+			t.Errorf("edge-auth.conf lacks %q", want)
 		}
 	}
 }
