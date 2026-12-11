@@ -1830,7 +1830,8 @@ func TestZoneEdges(t *testing.T) {
 	}
 
 	files := []string{"registry/clusters/c1/components/zone-edges.yaml", "components/zone-edge/kustomization.yaml",
-		"components/zone-edge/gateway.yaml", "components/zone-edge/tunnel.yaml", "components/zone-edge/auth.yaml"}
+		"components/zone-edge/gateway.yaml", "components/zone-edge/tunnel.yaml", "components/zone-edge/auth.yaml",
+		"components/zone-metrics/kustomization.yaml", "components/zone-metrics/reader.yaml"}
 	render := func(d Data) map[string]string {
 		t.Helper()
 		out := filepath.Join(t.TempDir(), "out")
@@ -1869,17 +1870,29 @@ func TestZoneEdges(t *testing.T) {
 			"name: zone-edge-" + z.Cluster + "\n",
 			"    name: " + z.Cluster + "\n    namespace: envoy-gateway-system\n",
 			"              value: " + z.TunnelID + "\n",
+			// Its kube-state-metrics, read from here (workspace TODO 972).
+			"name: zone-metrics-" + z.Cluster + "\n",
+			"    name: " + z.Cluster + "\n    namespace: infrared-metrics\n",
 		} {
 			if !strings.Contains(apps, want) {
 				t.Errorf("zone-edges.yaml lacks %q", want)
 			}
 		}
+		if !strings.Contains(got["components/appprojects/appprojects.yaml"], "    - name: "+z.Cluster+"\n      namespace: infrared-metrics\n") {
+			t.Errorf("the AppProject zone-edges lacks %s's infrared-metrics", z.Cluster)
+		}
 		if !strings.Contains(got["components/appprojects/appprojects.yaml"], "    - name: "+z.Cluster+"\n      namespace: envoy-gateway-system\n") {
 			t.Errorf("the AppProject zone-edges lacks %s", z.Cluster)
 		}
 	}
-	if strings.Count(apps, "project: zone-edges\n") != 4 || strings.Contains(apps, mgmt) {
+	if strings.Count(apps, "project: zone-edges\n") != 6 || strings.Contains(apps, mgmt) {
 		t.Errorf("zone-edges.yaml: every Application in zone-edges, and never the management cluster's tunnel:\n%s", apps)
+	}
+	// The reader may read kube-state-metrics through the proxy, and nothing else.
+	if r := got["components/zone-metrics/reader.yaml"]; !strings.Contains(r, `resources: ["services/proxy"]`) ||
+		!strings.Contains(r, `resourceNames: ["kube-state-metrics:http"]`) || !strings.Contains(r, `verbs: ["get"]`) ||
+		strings.Count(r, "resources:") != 1 {
+		t.Errorf("reader.yaml: one rule, get on kube-state-metrics' proxy:\n%s", r)
 	}
 	if !strings.Contains(got["components/zone-edge/tunnel.yaml"], "            - ZONE_EDGE_TUNNEL\n") ||
 		!strings.Contains(got["components/zone-edge/tunnel.yaml"], "service: http://edge.envoy-gateway-system.svc.cluster.local:80") {

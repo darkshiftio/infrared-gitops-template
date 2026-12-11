@@ -139,10 +139,13 @@ spec:
   sourceRepos:
     - [[ .GitopsRepoURL ]]
     - docker.io/envoyproxy
+    - https://prometheus-community.github.io/helm-charts
   destinations:
 [[- range .ZoneEdges ]]
     - name: [[ .Cluster ]]
       namespace: envoy-gateway-system
+    - name: [[ .Cluster ]]
+      namespace: infrared-metrics
 [[- end ]]
   clusterResourceWhitelist:
     - group: "*"

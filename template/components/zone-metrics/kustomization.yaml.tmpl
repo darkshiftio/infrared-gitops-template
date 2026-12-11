@@ -1,0 +1,15 @@
+[[- if and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges -]]
+# A workload cluster's metrics, read from the management cluster (workspace
+# TODO 972): what each of ZoneEdges' clusters runs in infrared-metrics beside
+# kube-state-metrics, the Application zone-metrics-<cluster>
+# (registry/clusters/[[ .ClusterName ]]/components/zone-edges.yaml). The same
+# files for every such cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - reader.yaml
+[[- else -]]
+# No workload cluster has an edge of its own (the operator's
+# INFRARED_EDGE_WORKLOAD_CLUSTERS, ADR 0104 D2), so this component holds no
+# objects and no Application points at it.
+[[- end ]]
