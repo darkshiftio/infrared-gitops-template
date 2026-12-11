@@ -1890,7 +1890,7 @@ func TestZoneEdges(t *testing.T) {
 	}
 	auth := got["components/zone-edge/auth.yaml"]
 	for _, want := range []string{"set $ir_api https://infrared.darkshift.io;", "proxy_set_header X-Forwarded-Host $host;",
-		"rewrite ^ /api/v1/auth/preview? break;", "proxy_set_header Authorization \"\";", "proxy_ssl_verify on;"} {
+		"rewrite ^ /api/v1/auth/preview? break;", "proxy_set_header Authorization \"\";", "proxy_ssl_verify on;", "proxy_ssl_verify_depth 4;"} {
 		if !strings.Contains(auth, want) {
 			t.Errorf("auth.yaml lacks %q", want)
 		}
