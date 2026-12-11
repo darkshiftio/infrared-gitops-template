@@ -10,6 +10,12 @@ resources:
   - gateway.yaml
   - tunnel.yaml
   - auth.yaml
+# edge-auth's nginx.conf, under a name that changes with it, so the Deployment rolls when it does.
+configMapGenerator:
+  - name: edge-auth
+    namespace: envoy-gateway-system
+    files:
+      - nginx.conf=edge-auth.conf
 [[- else -]]
 # No workload cluster has an edge of its own (the operator's
 # INFRARED_EDGE_WORKLOAD_CLUSTERS, ADR 0104 D2), so this component holds no
