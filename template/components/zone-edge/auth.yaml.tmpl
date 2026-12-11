@@ -68,6 +68,8 @@ data:
           proxy_ssl_name [[ .InfraredHost ]];
           proxy_ssl_verify on;
           proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+          # nginx checks one certificate above the server's by default; Cloudflare's chain to a root is longer.
+          proxy_ssl_verify_depth 4;
           proxy_redirect off;
           proxy_intercept_errors off;
           proxy_connect_timeout 5s;
