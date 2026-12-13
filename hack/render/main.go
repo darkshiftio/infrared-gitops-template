@@ -312,8 +312,9 @@ type Data struct {
 	// OIDC is the operator's INFRARED_OIDC, the Infrared chart's oidc.enabled:
 	// Infrared is the OpenID Connect provider of the install's own tools
 	// (infrared-docs-internal ADR 0053). With GrafanaURL and InfraredHost set
-	// too, Grafana signs people in through Infrared. False renders as before
-	// the field existed, and an operator leaves it out of the data.
+	// too, Grafana signs people in through Infrared, and with ArgoCDURL and
+	// InfraredHost, Argo CD. False renders as before the field existed, and an
+	// operator leaves it out of the data.
 	OIDC bool `json:"OIDC,omitempty"`
 	// GrafanaURL is the operator's INFRARED_OIDC_GRAFANA_URL, the Infrared
 	// chart's oidc.grafanaURL: Grafana's address in a browser, such as
@@ -322,6 +323,14 @@ type Data struct {
 	// <GrafanaURL>/login/generic_oauth. Empty renders as before the field
 	// existed.
 	GrafanaURL string `json:"GrafanaURL,omitempty"`
+	// ArgoCDURL is the operator's INFRARED_OIDC_ARGOCD_URL, the Infrared
+	// chart's oidc.argocdURL: Argo CD's address in a browser, such as
+	// https://argocd.infrared-cp-google.private.darkshift.io, http(s) with no
+	// trailing slash. It is argocd-cm's url, and Argo CD's redirect URI is
+	// <ArgoCDURL>/auth/callback (workspace TODO 364; see "Argo CD's sign-in
+	// through Infrared"). Empty renders as before the field existed, and an
+	// operator leaves it out of the data.
+	ArgoCDURL string `json:"ArgoCDURL,omitempty"`
 	// NetworkPolicies is the operator's INFRARED_NETWORK_POLICIES, the
 	// Infrared chart's tenancy.networkPolicies.enabled: every platform
 	// namespace gets its ingress NetworkPolicy, Argo CD's own policies admit
@@ -903,8 +912,9 @@ func main() {
 		`AgentPool, as the operator renders it from runner.actors: {"Workers": 4, "MinWorkers": 0 and "MaxWorkers": 10 (optional: elastic), "CPU": "2500m", "Memory": "9Gi", "RequestCPU": "625m", "RequestMemory": "2304Mi", "NodeSelector": {...} (optional), "Tolerations": [{"Key", "Operator", "Value", "Effect"}] (optional)} (empty: none)`)
 	flag.Var(jsonFlag[*CloudIdentity]{&d.CloudIdentity, "cloud-identity"}, "cloud-identity",
 		`CloudIdentity, as INFRARED_CLOUD_IDENTITY maps to it: {"gcpServiceAccount": "...@<project>.iam.gserviceaccount.com" (optional), and at most one of "awsRoleArn", "awsHostNetwork": true, "awsWebIdentity": true} (empty: none)`)
-	flag.BoolVar(&d.OIDC, "oidc", false, "OIDC: Infrared is the OpenID Connect provider of the install's own tools (INFRARED_OIDC); with -grafana-url and -infrared-host, Grafana signs people in through it")
+	flag.BoolVar(&d.OIDC, "oidc", false, "OIDC: Infrared is the OpenID Connect provider of the install's own tools (INFRARED_OIDC); with -grafana-url and -infrared-host, Grafana signs people in through it, and with -argocd-url and -infrared-host, Argo CD")
 	flag.StringVar(&d.GrafanaURL, "grafana-url", "", "GrafanaURL: Grafana's address in a browser, http(s) with no trailing slash (INFRARED_OIDC_GRAFANA_URL; empty for none)")
+	flag.StringVar(&d.ArgoCDURL, "argocd-url", "", "ArgoCDURL: Argo CD's address in a browser, http(s) with no trailing slash (INFRARED_OIDC_ARGOCD_URL; empty for none)")
 	flag.BoolVar(&d.NetworkPolicies, "network-policies", false, "NetworkPolicies: every platform namespace's ingress NetworkPolicy, the network fence (INFRARED_NETWORK_POLICIES)")
 	flag.BoolVar(&d.RegistryPulls, "registry-pulls", false, "RegistryPulls: the registry reads for no one without a login, and each zone pulls as its org (INFRARED_REGISTRY_PULLS)")
 	flag.BoolVar(&d.StoresSecurity, "stores-security", false, "StoresSecurity: SeaweedFS under its own security, mutual TLS and signed tokens (INFRARED_STORES_SECURITY)")
@@ -1026,6 +1036,7 @@ func mergeDataFile(d *Data, path string) error {
 		"running-chart-version":  func() { d.RunningChartVersion = explicit.RunningChartVersion },
 		"oidc":                   func() { d.OIDC = explicit.OIDC },
 		"grafana-url":            func() { d.GrafanaURL = explicit.GrafanaURL },
+		"argocd-url":             func() { d.ArgoCDURL = explicit.ArgoCDURL },
 		"registry-pulls":         func() { d.RegistryPulls = explicit.RegistryPulls },
 		"stores-security":        func() { d.StoresSecurity = explicit.StoresSecurity },
 		"tenant-pods":            func() { d.TenantPods = explicit.TenantPods },
@@ -1135,6 +1146,9 @@ func validate(d Data) error {
 	errs = append(errs, validateCloudIdentity(d.CloudIdentity)...)
 	errs = append(errs, validateAgentPool(d.AgentPool)...)
 	if err := validateGrafanaURL(d.GrafanaURL); err != nil {
+		errs = append(errs, err)
+	}
+	if err := validateArgoCDURL(d.ArgoCDURL); err != nil {
 		errs = append(errs, err)
 	}
 	errs = append(errs, validateTenancyCarry("TenantPods", d.TenantPods, "placement"),
@@ -1485,13 +1499,28 @@ func validatePrivateEdge(d Data) []error {
 // redirect URI <GrafanaURL>/login/generic_oauth, which infrared-api matches
 // exactly.
 func validateGrafanaURL(grafanaURL string) error {
-	if grafanaURL == "" {
+	return validateToolURL("GrafanaURL", "Grafana", grafanaURL)
+}
+
+// validateArgoCDURL checks ArgoCDURL by GrafanaURL's rules: empty, or Argo
+// CD's address in a browser, as the operator hands it over. argocd-cm's url is
+// it, and Argo CD's redirect URI <ArgoCDURL>/auth/callback, which infrared-api
+// matches exactly.
+func validateArgoCDURL(argoCDURL string) error {
+	return validateToolURL("ArgoCDURL", "Argo CD", argoCDURL)
+}
+
+// validateToolURL checks field, a tool's address in a browser that the
+// template signs people in to the tool at: empty, or http(s) and a host with
+// no trailing slash, user, query, fragment, space or quote.
+func validateToolURL(field, tool, toolURL string) error {
+	if toolURL == "" {
 		return nil
 	}
-	u, err := url.Parse(grafanaURL)
+	u, err := url.Parse(toolURL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil ||
-		strings.HasSuffix(grafanaURL, "/") || strings.ContainsAny(grafanaURL, "?# \t\"'") {
-		return fmt.Errorf("GrafanaURL must be Grafana's address in a browser, http(s) and a host with no trailing slash, user, query or fragment, got %q", grafanaURL)
+		strings.HasSuffix(toolURL, "/") || strings.ContainsAny(toolURL, "?# \t\"'") {
+		return fmt.Errorf("%s must be %s's address in a browser, http(s) and a host with no trailing slash, user, query or fragment, got %q", field, tool, toolURL)
 	}
 	return nil
 }

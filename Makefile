@@ -80,10 +80,14 @@ SUBSTRATE_REGISTRY ?=
 REGISTRY_TOKEN     ?=
 # OIDC: true, with GRAFANA_URL (Grafana's address in a browser) and INFRARED_HOST,
 # signs people in to Grafana through Infrared (as INFRARED_OIDC and
-# INFRARED_OIDC_GRAFANA_URL; infrared-docs-internal ADR 0053). E.g.
+# INFRARED_OIDC_GRAFANA_URL; infrared-docs-internal ADR 0053), and with
+# ARGOCD_URL (Argo CD's address in a browser) to Argo CD (as
+# INFRARED_OIDC_ARGOCD_URL; workspace TODO 364). E.g.
 # make render OIDC=true GRAFANA_URL=https://grafana.example.com INFRARED_HOST=infrared.example.com
+# make render OIDC=true ARGOCD_URL=https://argocd.example.com INFRARED_HOST=infrared.example.com
 OIDC        ?= false
 GRAFANA_URL ?=
+ARGOCD_URL  ?=
 # NETWORK_POLICIES: true renders the network fence (as INFRARED_NETWORK_POLICIES;
 # infrared-docs-internal ADR 0066 D1), every platform namespace's ingress policy.
 NETWORK_POLICIES ?= false
@@ -152,7 +156,7 @@ render:
 		-forge "$(FORGE)" -forge-url "$(FORGE_URL)" -registry "$(REGISTRY)" \
 		-substrate-capable=$(SUBSTRATE_CAPABLE) -pull-secret "$(PULL_SECRET)" \
 		-substrate-registry "$(SUBSTRATE_REGISTRY)" -registry-token '$(REGISTRY_TOKEN)' \
-		-oidc=$(OIDC) -grafana-url "$(GRAFANA_URL)" -network-policies=$(NETWORK_POLICIES) \
+		-oidc=$(OIDC) -grafana-url "$(GRAFANA_URL)" -argocd-url "$(ARGOCD_URL)" -network-policies=$(NETWORK_POLICIES) \
 		-registry-pulls=$(REGISTRY_PULLS) -stores-security=$(STORES_SECURITY) \
 		-tenant-pods '$(TENANT_PODS)' -tenant-quotas '$(TENANT_QUOTAS)' \
 		-admission-policies=$(ADMISSION_POLICIES) -deny-logging=$(DENY_LOGGING) \
