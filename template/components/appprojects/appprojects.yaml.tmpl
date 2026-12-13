@@ -75,6 +75,12 @@ spec:
     # state and lock for workload Clusters, apart from Infrared's own Secrets.
     - server: https://kubernetes.default.svc
       namespace: infrared-tofu-state
+    # The chart's edgeNodes.namespace (infrared-docs-internal ADR 0112): the
+    # operator's Role on Config Connector's ComputeInstances for edge nodes, there
+    # alone, rendered only while edgeNodes.enabled. The namespace is Config
+    # Connector's, made by the install's own gitops, not by the chart.
+    - server: https://kubernetes.default.svc
+      namespace: edge-nodes
   # The chart ships the infrared.darkshift.io CRDs, the operator's and API's
   # ClusterRoles, and the registry credentials' Namespace.
   clusterResourceWhitelist:
