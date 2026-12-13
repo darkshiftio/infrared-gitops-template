@@ -130,6 +130,53 @@ spec:
                     operator: DoesNotExist
                   - key: infrared.darkshift.io/zone
                     operator: DoesNotExist
+[[- else if and .OIDC .ArgoCDURL .InfraredHost ]]
+    kustomize:
+      patches:
+[[- end ]]
+[[- if and .OIDC .ArgoCDURL .InfraredHost ]]
+        # Argo CD's sign-in through Infrared, the OpenID Connect provider of the
+        # install's own tools (INFRARED_OIDC and INFRARED_OIDC_ARGOCD_URL;
+        # infrared-docs-internal ADR 0053, workspace TODO 364; README "Argo
+        # CD's sign-in through Infrared"). Its redirect URI is
+        # <url>/auth/callback, which infrared-api allows the client argocd. The
+        # client's secret is a reference to the Secret
+        # argocd/infrared-oidc-argocd, which infrared-api writes, labelled
+        # app.kubernetes.io/part-of: argocd, and never returns: until it is
+        # there the reference stays as written and only the sign-in fails.
+        # Argo CD fetches the issuer's discovery at the first sign-in, never at
+        # start, so it starts whatever Infrared's state is. It sends PKCE, and
+        # refreshes a session in the last 5 minutes of Infrared's 15-minute ID
+        # token. The group platform-admin is role:admin, and no one else holds
+        # a role. The local admin stays as break glass: admin.enabled is never
+        # set, nor dex.config. Each patch names its ConfigMap and no target, so
+        # an Argo CD bump that drops either fails the sync rather than
+        # patching nothing.
+        - patch: |-
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: argocd-cm
+            data:
+              oidc.config: |
+                name: Infrared
+                issuer: https://[[ .InfraredHost ]]/api/v1/oidc
+                clientID: argocd
+                clientSecret: $infrared-oidc-argocd:client-secret
+                requestedScopes: ["openid", "profile", "email", "offline_access"]
+                enablePKCEAuthentication: true
+                refreshTokenThreshold: 5m
+              url: [[ .ArgoCDURL ]]
+        - patch: |-
+            apiVersion: v1
+            kind: ConfigMap
+            metadata:
+              name: argocd-rbac-cm
+            data:
+              policy.csv: |
+                g, platform-admin, role:admin
+              policy.default: ""
+              scopes: "[groups]"
 [[- end ]]
   destination:
     server: https://kubernetes.default.svc

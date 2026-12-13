@@ -856,6 +856,60 @@ func TestOIDCFields(t *testing.T) {
 	}
 }
 
+// Argo CD's sign-in through Infrared (ADR 0053, workspace TODO 364):
+// ArgoCDURL loads from the operator's Data by its Go name, absent is none,
+// and it is Argo CD's address in a browser with no trailing slash, by
+// GrafanaURL's rules.
+func TestArgoCDURLField(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.json")
+	body := `{"clusterName": "c1", "InfraredHost": "infrared.example.com", "OIDC": true,
+		"ArgoCDURL": "https://argocd.infrared-cp-google.private.darkshift.io"}`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var d Data
+	if err := mergeDataFile(&d, path); err != nil {
+		t.Fatal(err)
+	}
+	if !d.OIDC || d.ArgoCDURL != "https://argocd.infrared-cp-google.private.darkshift.io" {
+		t.Errorf("loaded OIDC %t, ArgoCDURL %q", d.OIDC, d.ArgoCDURL)
+	}
+	if err := os.WriteFile(path, []byte(`{"clusterName": "c1", "OIDC": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d = Data{}
+	if err := mergeDataFile(&d, path); err != nil || d.ArgoCDURL != "" {
+		t.Errorf("an operator's data without it loaded ArgoCDURL %q, %v; want none", d.ArgoCDURL, err)
+	}
+	base := Data{ClusterName: "c1", ClusterFlavor: "k3s", GitopsRepoURL: "https://github.com/acme/gitops",
+		DefaultBranch: "main", InfraredChartRepo: "ghcr.io/darkshiftio/charts", InfraredChartVersion: "0.1.0",
+		InfraredNamespace: "infrared", TemplateVersion: "v0.1.0"}
+	for _, u := range []string{"", "https://argocd.example.com", "https://tools.example.com:8443/argocd", "http://localhost:8080"} {
+		d := base
+		d.OIDC, d.ArgoCDURL = true, u
+		if err := validate(d); err != nil {
+			t.Errorf("ArgoCDURL %q: %v", u, err)
+		}
+	}
+	for _, u := range []string{
+		"argocd.example.com",
+		"https://argocd.example.com/",
+		"ftp://argocd.example.com",
+		"https://",
+		"https://someone@argocd.example.com",
+		"https://argocd.example.com/?sso=1",
+		"https://argocd.example.com/#x",
+		"https://argocd.example.com/a b",
+		`https://argocd.example.com/"`,
+	} {
+		d := base
+		d.OIDC, d.ArgoCDURL = true, u
+		if err := validate(d); err == nil || !strings.Contains(err.Error(), "ArgoCDURL must be Argo CD's address") {
+			t.Errorf("ArgoCDURL %q: %v, want it refused", u, err)
+		}
+	}
+}
+
 func TestValidateCloudIdentity(t *testing.T) {
 	gsa := "infrared-cloud@acme-preprod.iam.gserviceaccount.com"
 	role := "arn:aws:iam::123456789012:role/infrared-cloud"

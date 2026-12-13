@@ -87,8 +87,9 @@ Every `.tmpl` is executed against this value (JSON names equal Go names):
 | `.RegistryToken` | `{"GCPServiceAccount": "", "Registry": ""}`, `{"GCPServiceAccount": "registry-reader@darkshift-preprod.iam.gserviceaccount.com", "Registry": "us-central1-docker.pkg.dev"}` or `{"AWSRegion": "us-east-1", "AWSRoleARN": "", "Registry": "123456789012.dkr.ecr.us-east-1.amazonaws.com"}` | the operator's `INFRARED_REGISTRY_TOKEN`, the Infrared chart's `registryToken`: `.ImagePullSecret` is not a lasting credential but a token for the registry host `Registry`, which the chart's CronJob rewrites every 30 minutes: an access token of the Google service account `GCPServiceAccount` (Workload Identity; no key), or on AWS an ECR token of the cluster's role in `AWSRegion` (`AWSRoleARN`, optional, the IRSA role; `Registry` ECR's host in that region). A template reads the AWS fields only where `Registry` is set without `GCPServiceAccount`, so an operator older than them still renders it. The template carries it in the `infrared` Application, leaves the chart's `imagePullSecrets` empty there (the chart names the Secret itself), and copies the pull secret into other namespaces every 5 minutes instead of every hour. `Registry` with exactly one of `GCPServiceAccount` and `AWSRegion`, or nothing, and only with an `.ImagePullSecret`. The zero value is none, as before the field existed |
 | `.CloudIdentity` | absent (none), `{"GCPServiceAccount": "infrared-cloud@darkshift-preprod.iam.gserviceaccount.com", "AWSWebIdentity": true}`, `{"AWSRoleARN": "arn:aws:iam::<account>:role/<name>"}` or `{"AWSHostNetwork": true}` | the operator's `INFRARED_CLOUD_IDENTITY`, the chart's `cloudIdentity` (ADR 0033): the ServiceAccount `infrared-cloud`'s Google service account and at most one AWS mode; carried in the `infrared` Application |
 | `.RunningChartVersion` | absent (an older operator), `0.1.0-alpha.153` | the chart version of the operator that renders; the `infrared` Application carries Infrared's image pins (`.Images`) only while `.InfraredChartVersion` equals it, so an upgrade that pins a newer chart runs that chart's images, its operator included, which then pins its own |
-| `.OIDC` | absent or `false`, `true` | the operator's `INFRARED_OIDC`, the Infrared chart's `oidc.enabled`: Infrared is the OpenID Connect provider of the install's own tools (infrared-docs-internal ADR 0053). With `.GrafanaURL` and `.InfraredHost`, Grafana signs people in through Infrared (see "Grafana's sign-in through Infrared"); without either, it changes nothing |
+| `.OIDC` | absent or `false`, `true` | the operator's `INFRARED_OIDC`, the Infrared chart's `oidc.enabled`: Infrared is the OpenID Connect provider of the install's own tools (infrared-docs-internal ADR 0053). With `.GrafanaURL` and `.InfraredHost`, Grafana signs people in through Infrared (see "Grafana's sign-in through Infrared"), and with `.ArgoCDURL` and `.InfraredHost`, Argo CD (see "Argo CD's sign-in through Infrared"); without a tool's address or Infrared's host, it changes nothing |
 | `.GrafanaURL` | absent or ``, `https://grafana.infrared-cp-google.private.darkshift.io` | the operator's `INFRARED_OIDC_GRAFANA_URL`, the chart's `oidc.grafanaURL`: Grafana's address in a browser, http(s) with no trailing slash. Grafana's `root_url` is it with a slash, and its redirect URI `<GrafanaURL>/login/generic_oauth`, which infrared-api matches exactly |
+| `.ArgoCDURL` | absent or ``, `https://argocd.infrared-cp-google.private.darkshift.io` | the operator's `INFRARED_OIDC_ARGOCD_URL`, the chart's `oidc.argocdURL`: Argo CD's address in a browser, http(s) with no trailing slash. It is `argocd-cm`'s `url`, and Argo CD's redirect URI is `<ArgoCDURL>/auth/callback`, which infrared-api registers for the client `argocd` (workspace TODO 364) |
 | `.NetworkPolicies` | absent or `false`, `true` | the operator's `INFRARED_NETWORK_POLICIES`, the Infrared chart's `tenancy.networkPolicies.enabled`: the network fence (infrared-docs-internal ADR 0066 D1). Every platform namespace a component makes gets its ingress NetworkPolicy, Argo CD's own policies admit no org's namespace, and the `infrared` Application carries the setting (see "The network fence"); the operator fences each org's namespaces itself |
 | `.RegistryPulls` | absent or `false`, `true` | the operator's `INFRARED_REGISTRY_PULLS`, the Infrared chart's `tenancy.registryPulls.enabled`: the registry by identity (ADR 0066 D3). `zot-base` reads for no one without a login, and every signed-in user reads `platform/`; the operator gives each zone its org's pull credential, a user that only reads, and the `infrared` Application carries the setting (see "The registry") |
 | `.StoresSecurity` | absent or `false`, `true` | the operator's `INFRARED_STORES_SECURITY`, the Infrared chart's `tenancy.storesSecurity.enabled`: SeaweedFS under its own security (ADR 0066 D3), mutual TLS on gRPC from cert-manager and signed tokens on the filer's HTTP and on volume writes, the master's HTTP off; the `infrared` Application carries the setting (see "The stores' own security") |
@@ -120,8 +121,8 @@ array, exactly as the operator's environment carries them, `-forge` with
 `-forge-url`, and `-registry`; `-registry-retention` as JSON, as
 `INFRARED_REGISTRY_RETENTION` carries it (camelCase keys); `-copies`,
 `-postgres-archive` and `-restore` as their Data in JSON (camelCase keys too);
-`-postgres-server-name`; `-oidc` with `-grafana-url`; `-domain-token-key`
-(with `-edge gateway` and `-platform-domain`); `-tunnel-id` with
+`-postgres-server-name`; `-oidc` with `-grafana-url` and `-argocd-url`;
+`-domain-token-key` (with `-edge gateway` and `-platform-domain`); `-tunnel-id` with
 `-tunnel-credentials-key` (with `-edge gateway`; the key's default is
 `cloudflare-tunnel-credentials`); `-tunnel-mode beside` (with `-tunnel-id`)
 and `-tunnel-publish` (with `-tunnel-mode beside`); `-tunnel-hostnames` as a
@@ -169,8 +170,11 @@ backup in the mirror's run mark. `.Restore` adds the restore's pieces, with the
 same two: with neither, both change only what the `infrared` Application
 carries (`make verify` checks it). `.OIDC` with `.GrafanaURL` and
 `.InfraredHost` changes only the `victoria-metrics-k8s-stack` Application, its
-Grafana; with any of the three unset, nothing (`make verify` checks it). The
-operator leaves `.OIDC` and `.GrafanaURL` out of its data while they are unset.
+Grafana; with any of the three unset, nothing (`make verify` checks it).
+`.OIDC` with `.ArgoCDURL` and `.InfraredHost` changes only the `argocd`
+Application, its patches; with any of the three unset, nothing (`make verify`
+checks it). The operator leaves `.OIDC`, `.GrafanaURL` and `.ArgoCDURL` out of
+its data while they are unset.
 `.DomainTokenKey` changes only the edge (its certificates, the listener
 `https`, the comments of its routes, of `external-dns` and of the store), adds
 `external-dns-domain`, and changes the README and the `infrared` Application;
@@ -416,7 +420,11 @@ be Healthy.
 `components/argocd` patches upstream with `server.insecure: "true"` (access
 is by port-forward), `kustomize.buildOptions: --enable-helm` and
 `application.resourceTrackingMethod: annotation`. The `argocd` Application
-does not prune automatically.
+does not prune automatically. With `.OIDC`, `.ArgoCDURL` and `.InfraredHost`,
+its own patches give `argocd-cm` and `argocd-rbac-cm` Argo CD's sign-in through
+Infrared (see "Argo CD's sign-in through Infrared"), beside the network fence's
+when it is on; `components/argocd` stays as vendored, so the operator's
+bootstrap never depends on Infrared.
 
 ### Layers and wave bands
 
@@ -1719,6 +1727,44 @@ not optional: Grafana waits for the API to write the Secret. Nothing in these
 values holds `{{`, since the grafana chart passes `grafana.ini`'s strings through
 `tpl`.
 
+### Argo CD's sign-in through Infrared
+
+With `.OIDC`, `.ArgoCDURL` and `.InfraredHost` all set, Argo CD signs people in
+through Infrared, the OpenID Connect provider of the install's own tools
+(infrared-docs-internal ADR 0053, workspace TODO 364), which signs them in as it
+does itself, Google first. With any of them unset, Argo CD keeps its local
+`admin` alone, and every file renders as before. The `argocd` Application's
+`spec.source.kustomize.patches` gain two strategic-merge patches, after the
+network fence's when it is on, in one list:
+
+| ConfigMap | Key | Value |
+|---|---|---|
+| `argocd-cm` | `url` | `<ArgoCDURL>`; Argo CD's redirect URI is `<ArgoCDURL>/auth/callback` |
+| `argocd-cm` | `oidc.config` | `name: Infrared`, `issuer: https://<InfraredHost>/api/v1/oidc`, `clientID: argocd`, `clientSecret: $infrared-oidc-argocd:client-secret`, `requestedScopes: ["openid", "profile", "email", "offline_access"]`, `enablePKCEAuthentication: true`, `refreshTokenThreshold: 5m` |
+| `argocd-rbac-cm` | `policy.csv` | `g, platform-admin, role:admin`: the group `platform-admin` is Argo CD's admin |
+| `argocd-rbac-cm` | `policy.default` | `""`: no one else holds a role |
+| `argocd-rbac-cm` | `scopes` | `"[groups]"`: the claim Argo CD matches the policy's groups against |
+
+- **The client's secret.** infrared-api writes the Secret
+  `argocd/infrared-oidc-argocd`, key `client-secret`, labelled
+  `app.kubernetes.io/part-of: argocd` so that Argo CD reads it, and never
+  returns its value; this repo holds only the reference. Until the Secret is
+  there, Argo CD keeps the reference as written and only the sign-in fails.
+- **Infrared's state.** Argo CD fetches the issuer's discovery at the first
+  sign-in, never at start, and the operator's bootstrap applies
+  `components/argocd` without these patches: Argo CD starts and syncs whatever
+  Infrared's state is.
+- **Sessions.** Argo CD sends PKCE, and refreshes a session in the last five
+  minutes of Infrared's 15-minute ID token.
+- **Break glass.** The local `admin` stays: the patches never set
+  `admin.enabled`, and never `dex.config`; Argo CD talks to Infrared directly.
+- **An Argo CD bump.** Each patch names its ConfigMap and no `target`, so if a
+  vendored Argo CD no longer ships `argocd-cm` or `argocd-rbac-cm`, the sync
+  fails rather than patching nothing (`make verify` checks it). Argo CD's repo
+  server appends an Application's patches to the kustomization's own, after
+  `components/argocd`'s, and does not substitute variables in them, so the `$`
+  of the secret's reference reaches `argocd-cm` as written.
+
 ### Grafana's own metrics
 
 Grafana serves its own operational figures (`grafana_*`, and Go's and the
@@ -2280,6 +2326,8 @@ make render CLOUD=gcp METRICS_STORAGE=40Gi         # the metrics store's own siz
 make render STORES=true REGISTRY=10.43.0.50:5000 SUBSTRATE_CAPABLE=true PULL_SECRET=ghcr-pull
 make render STORES=true REGISTRY=10.43.0.50:5000 BUILD_REGISTRY=10.43.0.50:5000 EDGE=gateway \
   PLATFORM_DOMAIN=preprod.example.com NETWORK_POLICIES=true   # the network fence
+make render OIDC=true ARGOCD_URL=https://argocd.example.com \
+  INFRARED_HOST=infrared.example.com   # Argo CD's sign-in through Infrared
 make verify                             # the CI gate
 scripts/compare-render.sh origin/main   # this tree's zero-value render against another ref's
 ```

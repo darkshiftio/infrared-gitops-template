@@ -295,6 +295,19 @@
 #     grafana.ini; the grafana chart takes the values; with any of the three
 #     unset nothing changes, and a GrafanaURL with a trailing slash, a query or
 #     no scheme is refused
+#   - Argo CD's sign-in through Infrared (ADR 0053, workspace TODO 364): with
+#     OIDC, ArgoCDURL and InfraredHost, the argocd Application's patches give
+#     argocd-cm Argo CD's address as its url and an oidc.config at Infrared's
+#     issuer (the client argocd, its secret a reference to the Secret
+#     infrared-oidc-argocd, PKCE, a refresh 5 minutes early), and
+#     argocd-rbac-cm the group platform-admin as role:admin and no default
+#     role, never admin.enabled or dex.config; beside the fence, in one list;
+#     built as Argo CD's repo server builds it (the Application's patches
+#     appended to the kustomization's own) they change those two ConfigMaps
+#     alone, and an Argo CD that no longer ships argocd-rbac-cm fails the
+#     build; with any of the three unset nothing changes, and an ArgoCDURL
+#     with a trailing slash, a query, a fragment, a user or no scheme is
+#     refused
 #   - Grafana's own metrics (workspace TODO 794): wherever the metrics stack
 #     renders, at every stage of the metrics' door, Grafana's /metrics takes
 #     basic auth from the Secret grafana-metrics through its environment, never
@@ -570,6 +583,9 @@ yq -p json -o json '.Telemetry = {"URL": "https://infrared.example.com/api/v1/te
 # Grafana's sign-in through Infrared (ADR 0053): the gateway's Data with the
 # provider on and Grafana's address in a browser, as the operator passes them.
 yq -p json -o json '. + {"OIDC": true, "GrafanaURL": "https://grafana.'"$gw_domain"'"}' "$work/gateway.json" >"$work/oidc.json"
+# Argo CD's sign-in through Infrared (ADR 0053, workspace TODO 364): the
+# gateway's Data with the provider on and Argo CD's address in a browser.
+yq -p json -o json '. + {"OIDC": true, "ArgoCDURL": "https://argocd.'"$gw_domain"'"}' "$work/gateway.json" >"$work/oidc-argocd.json"
 yq -p json -o json '. + {"Copies": {"Recipients": ["'"$age_recipient"'"]}}' "$work/stores.json" >"$work/copies-noreg.json"
 yq -p json -o json '. + {"Restore": {"Point": "'"$restore_point"'", "Artifact": "'"$restore_point"'.irbackup", "MirrorRun": "'"$restore_run"'"}}' \
   "$work/copies.json" >"$work/restore.json"
@@ -670,6 +686,7 @@ variants=(
   "telemetry demo-tm k3s - -data $work/telemetry.json"
   "telemetry-metrics demo-te k3s - -data $work/telemetry-metrics.json"
   "oidc demo-oi k3s - -data $work/oidc.json"
+  "oidc-argocd demo-oa k3s - -data $work/oidc-argocd.json"
   "code-index-pull demo-cq k3s - -image-registry ghcr.io/demo-org -pull-secret ghcr-pull -images $ci_images"
   "code-index-nopull demo-cy k3s - -image-registry ghcr.io/demo-org -images $ci_images"
 )
@@ -2772,7 +2789,9 @@ done
 # Changes are comma-separated.
 infrared_app=registry/clusters/demo/components/infrared.yaml
 vmks_rel=registry/clusters/demo/components/victoria-metrics-k8s-stack.yaml
+argocd_rel=registry/clusters/demo/components/argocd.yaml
 grafana_url=https://grafana.example.com
+argocd_url=https://argocd.example.com
 for v in "traefik - -edge traefik" \
     "traefik-facts - -platform-domain preprod.example.com -infrared-host infrared.example.com -cloud aws -substrate-capable" \
     "traefik-linode - -edge traefik -platform-domain $gw_domain -infrared-host $gw_host -cloud linode" \
@@ -2792,7 +2811,11 @@ for v in "traefik - -edge traefik" \
     "oidc-no-host - -oidc -grafana-url $grafana_url" \
     "oidc-no-grafana - -oidc -infrared-host infrared.example.com" \
     "grafana-url-alone - -grafana-url $grafana_url -infrared-host infrared.example.com" \
-    "oidc-grafana $vmks_rel -oidc -grafana-url $grafana_url -infrared-host infrared.example.com"; do
+    "oidc-grafana $vmks_rel -oidc -grafana-url $grafana_url -infrared-host infrared.example.com" \
+    "oidc-argocd-no-host - -oidc -argocd-url $argocd_url" \
+    "argocd-url-alone - -argocd-url $argocd_url -infrared-host infrared.example.com" \
+    "oidc-argocd-only $argocd_rel -oidc -argocd-url $argocd_url -infrared-host infrared.example.com" \
+    "oidc-grafana-argocd $argocd_rel,$vmks_rel -oidc -grafana-url $grafana_url -argocd-url $argocd_url -infrared-host infrared.example.com"; do
   read -r variant changes extra <<<"$v"
   [ "$changes" = - ] && changes=""
   changes="${changes//,/ }"
@@ -3615,6 +3638,129 @@ for bad_url in "$grafana_url/" grafana.example.com "$grafana_url/?orgId=1" "http
     bad "GrafanaURL $bad_url: rendered, want a refusal"
   else
     ok "GrafanaURL $bad_url: refused"
+  fi
+done
+
+# --- Argo CD's sign-in through Infrared (ADR 0053, workspace TODO 364) ------------
+# With OIDC, ArgoCDURL and InfraredHost (variant oidc-argocd, from a -data file
+# as the operator passes them), the argocd Application patches Argo CD's
+# vendored ConfigMaps with two strategic-merge patches that name them and no
+# target: argocd-cm's url is Argo CD's address and its oidc.config signs people
+# in at Infrared's issuer as the client argocd, whose secret is a reference to
+# the Secret infrared-oidc-argocd, never its value; argocd-rbac-cm makes the
+# group platform-admin role:admin and gives no one else a role. The
+# comparisons above show that any of the three alone, or any two, change
+# nothing, and all three only the argocd Application. Argo CD's repo server
+# appends an Application's patches to the kustomization's own
+# (util/kustomize/kustomize.go at v3.5.8), so argocd_build builds
+# components/argocd the same way.
+# argocd_build <variant> <cluster> <out>: the variant's components/argocd, its
+# argocd Application's patches appended to the kustomization's patches, built.
+argocd_build() {
+  local dir
+  dir="$(mktemp -d "$work/argocd-build.XXXXXX")"
+  cp -R "$work/$1/components/argocd/." "$dir/"
+  yq '.spec.source.kustomize.patches' "$work/$1/registry/clusters/$2/components/argocd.yaml" >"$dir.patches.yaml"
+  yq -i ".patches += load(\"$dir.patches.yaml\")" "$dir/kustomization.yaml"
+  kubectl kustomize "$dir" >"$3" 2>"$3.err"
+}
+cm_data() { yq -o json -I0 "select(.kind == \"ConfigMap\" and .metadata.name == \"$2\") | .data // {}" "$1" | jq -S -c .; }
+argocd_cfg="name: Infrared
+issuer: https://$gw_host/api/v1/oidc
+clientID: argocd
+clientSecret: \$infrared-oidc-argocd:client-secret
+requestedScopes: [\"openid\", \"profile\", \"email\", \"offline_access\"]
+enablePKCEAuthentication: true
+refreshTokenThreshold: 5m
+"
+argocd_cm_want="$(jq -S -c -n --arg url "https://argocd.$gw_domain" --arg cfg "$argocd_cfg" '{url: $url, "oidc.config": $cfg}')"
+argocd_rbac_want='{"policy.csv":"g, platform-admin, role:admin\n","policy.default":"","scopes":"[groups]"}'
+oa_app="$work/oidc-argocd/registry/clusters/demo-oa/components/argocd.yaml"
+[ "$(yq -o json -I0 '[.spec.source.kustomize.patches[] | (.target // "none")]' "$oa_app")" = '["none","none"]' ] \
+  && ok "oidc-argocd: the argocd Application carries two patches, each naming its ConfigMap and no target" \
+  || bad "oidc-argocd: the argocd Application's patches are $(yq -o json -I0 '.spec.source.kustomize.patches' "$oa_app")"
+kubectl kustomize "$work/oidc-argocd/components/argocd" >"$work/oidc-argocd-base.yaml"
+if argocd_build oidc-argocd demo-oa "$work/oidc-argocd-built.yaml"; then
+  got="$(cm_data "$work/oidc-argocd-built.yaml" argocd-cm | jq -S -c '{url, "oidc.config"}')"
+  [ "$got" = "$argocd_cm_want" ] \
+    && ok "oidc-argocd: argocd-cm's url is Argo CD's address, and its oidc.config signs people in at Infrared's issuer as the client argocd" \
+    || bad "oidc-argocd: argocd-cm's url and oidc.config are $got, want $argocd_cm_want"
+  # The oidc.config parses to the keys and types of Argo CD's OIDCConfig
+  # (util/settings/settings.go at v3.5.8).
+  got="$(yq -r 'select(.kind == "ConfigMap" and .metadata.name == "argocd-cm") | .data["oidc.config"]' "$work/oidc-argocd-built.yaml" \
+    | yq -o json -I0 . | jq -S -c .)"
+  want="$(jq -S -c -n --arg issuer "https://$gw_host/api/v1/oidc" '{name: "Infrared", issuer: $issuer, clientID: "argocd",
+    clientSecret: "$infrared-oidc-argocd:client-secret", requestedScopes: ["openid", "profile", "email", "offline_access"],
+    enablePKCEAuthentication: true, refreshTokenThreshold: "5m"}')"
+  [ "$got" = "$want" ] \
+    && ok "oidc-argocd: oidc.config reads as Argo CD reads it: PKCE on, a refresh 5 minutes early, the secret a reference" \
+    || bad "oidc-argocd: oidc.config reads as $got, want $want"
+  got="$(cm_data "$work/oidc-argocd-built.yaml" argocd-rbac-cm)"
+  [ "$got" = "$argocd_rbac_want" ] \
+    && ok "oidc-argocd: argocd-rbac-cm makes the group platform-admin role:admin, reads groups, and gives no one else a role" \
+    || bad "oidc-argocd: argocd-rbac-cm's data is $got, want $argocd_rbac_want"
+  # Nothing else moves: argocd-cm keeps the vendored keys, no admin.enabled or
+  # dex.config is set, and every other object is the vendored build's.
+  [ "$(cm_data "$work/oidc-argocd-built.yaml" argocd-cm | jq -S -c 'del(.url, .["oidc.config"])')" = "$(cm_data "$work/oidc-argocd-base.yaml" argocd-cm)" ] \
+    && [ "$(cm_data "$work/oidc-argocd-built.yaml" argocd-cm | jq -c 'has("admin.enabled") or has("dex.config")')" = false ] \
+    && [ "$(cm_data "$work/oidc-argocd-base.yaml" argocd-rbac-cm)" = "{}" ] \
+    && [ "$(yq -N -o json -I0 'select((.kind == "ConfigMap" and (.metadata.name == "argocd-cm" or .metadata.name == "argocd-rbac-cm")) | not)' "$work/oidc-argocd-built.yaml" | jq -S -c .)" \
+      = "$(yq -N -o json -I0 'select((.kind == "ConfigMap" and (.metadata.name == "argocd-cm" or .metadata.name == "argocd-rbac-cm")) | not)' "$work/oidc-argocd-base.yaml" | jq -S -c .)" ] \
+    && ok "oidc-argocd: the patches change argocd-cm and argocd-rbac-cm alone, the local admin stays and Dex is never configured" \
+    || bad "oidc-argocd: the patches change more than argocd-cm's url and oidc.config and argocd-rbac-cm, or set admin.enabled or dex.config"
+  if grep -qE 'clientSecret: [^$]' "$oa_app" || grep -q 'infrared-oidc-argocd:client-secret' "$work/oidc-argocd/components/argocd/kustomization.yaml"; then
+    bad "oidc-argocd: a client secret other than the Secret's reference, or the reference in the vendored files"
+  else
+    ok "oidc-argocd: the client's secret is a reference to the Secret infrared-oidc-argocd, which this repo never holds"
+  fi
+  if kubeconform -strict -ignore-missing-schemas -summary -schema-location default "$work/oidc-argocd-built.yaml" >/dev/null; then
+    ok "oidc-argocd: the patched Argo CD passes kubeconform"
+  else
+    bad "oidc-argocd: the patched Argo CD fails kubeconform"
+  fi
+else
+  bad "oidc-argocd: Argo CD's patches do not apply: $(head -c 300 "$work/oidc-argocd-built.yaml.err")"
+fi
+# Each patch names its ConfigMap and no target, so an Argo CD that no longer
+# ships argocd-rbac-cm fails the build, where a patch with a target would patch
+# nothing.
+cp -R "$work/oidc-argocd" "$work/oidc-argocd-gone"
+yq -i 'select((.kind == "ConfigMap" and .metadata.name == "argocd-rbac-cm") | not)' "$work/oidc-argocd-gone/components/argocd/install.yaml"
+if argocd_build oidc-argocd-gone demo-oa "$work/oidc-argocd-gone-built.yaml"; then
+  bad "oidc-argocd: without argocd-rbac-cm in the vendored Argo CD the patches still build"
+elif grep -q 'no resource matches strategic merge patch "ConfigMap.v1.\[noGrp\]/argocd-rbac-cm' "$work/oidc-argocd-gone-built.yaml.err"; then
+  ok "oidc-argocd: without argocd-rbac-cm in the vendored Argo CD the build fails, naming it"
+else
+  bad "oidc-argocd: without argocd-rbac-cm the build fails for another reason: $(head -c 300 "$work/oidc-argocd-gone-built.yaml.err")"
+fi
+# Beside the network fence (the home's shape): one list, the fence's six
+# patches first as the fence alone renders them, then the sign-in's two; both
+# sets apply in one build.
+yq -p json -o json '. + {"NetworkPolicies": true}' "$work/oidc-argocd.json" >"$work/oidc-argocd-fenced.json"
+yq -p json -o json '. + {"NetworkPolicies": true}' "$work/gateway.json" >"$work/argocd-fence-alone.json"
+"$work/render" -out "$work/oidc-argocd-fenced" -cluster demo-of -flavor k3s -build-registry "" -data "$work/oidc-argocd-fenced.json" >/dev/null
+"$work/render" -out "$work/argocd-fence-alone" -cluster demo-of -flavor k3s -build-registry "" -data "$work/argocd-fence-alone.json" >/dev/null
+of_app="$work/oidc-argocd-fenced/registry/clusters/demo-of/components/argocd.yaml"
+fa_app="$work/argocd-fence-alone/registry/clusters/demo-of/components/argocd.yaml"
+[ "$(yq -o json -I0 '.spec.source.kustomize.patches[0:6]' "$of_app")" = "$(yq -o json -I0 '.spec.source.kustomize.patches' "$fa_app")" ] \
+  && [ "$(yq -o json -I0 '.spec.source.kustomize.patches[6:]' "$of_app")" = "$(yq -o json -I0 '.spec.source.kustomize.patches' "$oa_app")" ] \
+  && [ "$(yq '.spec.source.kustomize.patches | length' "$fa_app")" = 6 ] \
+  && ok "oidc-argocd-fenced: one patches list, the fence's six as the fence alone renders them, then the sign-in's two" \
+  || bad "oidc-argocd-fenced: the argocd Application's patches are not the fence's six and the sign-in's two"
+if argocd_build oidc-argocd-fenced demo-of "$work/oidc-argocd-fenced-built.yaml"; then
+  [ "$(argocd_count "$argocd_open" "$work/oidc-argocd-fenced-built.yaml")" = 0 ] \
+    && [ "$(cm_data "$work/oidc-argocd-fenced-built.yaml" argocd-cm | jq -S -c '{url, "oidc.config"}')" = "$argocd_cm_want" ] \
+    && [ "$(cm_data "$work/oidc-argocd-fenced-built.yaml" argocd-rbac-cm)" = "$argocd_rbac_want" ] \
+    && ok "oidc-argocd-fenced: both sets apply in one build: no Argo CD policy admits every namespace, and Argo CD signs people in through Infrared" \
+    || bad "oidc-argocd-fenced: in one build, a policy still admits every namespace or the ConfigMaps are not the sign-in's"
+else
+  bad "oidc-argocd-fenced: the patches do not apply: $(head -c 300 "$work/oidc-argocd-fenced-built.yaml.err")"
+fi
+for bad_url in "$argocd_url/" argocd.example.com "$argocd_url/?sso=1" "$argocd_url/#x" "https://someone@argocd.example.com"; do
+  if "$work/render" -out "$work/argocd-refused" -cluster demo -flavor k3s -build-registry "" -oidc -argocd-url "$bad_url" >/dev/null 2>&1; then
+    bad "ArgoCDURL $bad_url: rendered, want a refusal"
+  else
+    ok "ArgoCDURL $bad_url: refused"
   fi
 done
 
