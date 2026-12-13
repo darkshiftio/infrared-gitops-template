@@ -148,8 +148,12 @@ spec:
 # its launcher in every image it builds, so every image carried the Go standard
 # library's advisories fixed in Go 1.26.9 and 1.27.2, two critical among them
 # (GO-2026-6604 and GO-2026-6612), and every customer release's security
-# evidence read not safe. This is upstream's image of 0.21.30 (2026-11-24), built
-# with Go 1.27.4. kpack's image is a copy of upstream's, layer for layer, and
+# evidence read not safe. This is upstream's image of 0.21.32 (2026-12-09, the
+# newest on 2026-12-13), built with Go 1.27.5; govulncheck finds nothing in its
+# launcher. 0.21.30 (2026-11-24), built with Go 1.27.4, put the six advisories
+# Go 1.27.5 fixes (GO-2026-7037, -7038, -7039, -7049, -7051 and -7052) in every
+# image's launcher (workspace TODO 997). kpack's image is a copy of upstream's,
+# layer for layer, and
 # kpack reads only its labels (io.buildpacks.lifecycle.apis and
 # io.buildpacks.builder.metadata) and its last layer. A lifecycle change is one
 # of kpack's build reasons, so every Image builds again on this one. Digest from
@@ -163,7 +167,7 @@ metadata:
     argocd.argoproj.io/sync-wave: "1"
   name: buildpacks-lifecycle
 spec:
-  image: docker.io/buildpacksio/lifecycle:0.21.30@sha256:8b7f55e61b36ef7df4355273c96ee6edf0fee8b105c33f5e75ed543f44c84033
+  image: docker.io/buildpacksio/lifecycle:0.21.32@sha256:6b6846a64f27ef0a6b1db26248f0c38a30c4b00f90a1e813962aa610c9c431b5
 ---
 # =============================================================================
 # `infrared-builder`: Go services, Go services with a UI built by Node, and web
