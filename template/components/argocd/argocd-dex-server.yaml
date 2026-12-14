@@ -1,15 +1,48 @@
-# Strategic-merge patch on upstream's argocd-dex-server: no pod. Argo CD signs
-# people in through Infrared's own OpenID Connect provider (`oidc.config`, set
-# by the argocd Application's patches) or not at all, and nothing here sets
-# `dex.config`, so the bundled Dex had nothing to serve.
+# Upstream's bundled Dex, taken out of the build (workspace TODO 263). Argo CD
+# signs people in through Infrared's own OpenID Connect provider (`oidc.config`,
+# set by the argocd Application's patches) or not at all, and nothing here sets
+# `dex.config`, so Dex had nothing to serve. v0.1.55 gave it zero replicas;
+# from v0.1.56 its six objects are not built at all, so a new install never
+# makes them.
 #
-# Zero replicas rather than a delete: the argocd Application does not prune, so
-# an object taken out of this directory would stay on every running install
-# and leave the Application OutOfSync. The Deployment, its Service and its
-# NetworkPolicy stay, with no pod behind them.
+# The argocd Application does not prune, so an install that ran Dex keeps its
+# six objects, and the Application shows them as OutOfSync, until they are
+# deleted once by hand:
+#
+#   kubectl -n argocd delete deployment,service,serviceaccount,role,rolebinding argocd-dex-server
+#   kubectl -n argocd delete networkpolicy argocd-dex-server-network-policy
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: argocd-dex-server
-spec:
-  replicas: 0
+$patch: delete
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: argocd-dex-server
+$patch: delete
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argocd-dex-server
+$patch: delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argocd-dex-server
+$patch: delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argocd-dex-server
+$patch: delete
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: argocd-dex-server-network-policy
+$patch: delete

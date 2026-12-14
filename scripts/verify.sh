@@ -321,7 +321,7 @@
 #     Envoy admits Cloudflare, cloudflared, the operator and vmagent alone,
 #     and behind a Cloudflare Tunnel (ADR 0064) no one from outside the
 #     cluster, with no policy for the namespaces the tunnel leaves out; the
-#     stores their own callers alone; Argo CD's seven policies, patched, admit
+#     stores their own callers alone; Argo CD's six policies, patched, admit
 #     no org's namespace; the infrared Application carries the setting; alone,
 #     it changes only the Applications that carry it
 #   - the bucket media (MediaStore, infrared-docs-internal ADR 0087 D4): with
@@ -2988,9 +2988,9 @@ if kubectl kustomize "$work/fence-argocd/base" >"$work/fence-argocd-base.yaml" 2
   open_after="$(argocd_count "$argocd_open" "$work/fence-argocd.yaml")"
   argocd_peers="$(argocd_count "$argocd_peer" "$work/fence-argocd.yaml")"
   argocd_policies="$(argocd_count 'select(.kind == "NetworkPolicy")' "$work/fence-argocd.yaml")"
-  [ "$open_before" -gt 0 ] && [ "$open_after" = 0 ] && [ "$argocd_peers" = "$open_before" ] && [ "$argocd_policies" = 7 ] \
-    && ok "fence: Argo CD's $open_before rules that admitted every namespace admit the platform alone, and none of its seven policies admits every namespace" \
-    || bad "fence: Argo CD's policies: $open_before rules admitted every namespace before the patches, $open_after after, $argocd_peers admit the platform, $argocd_policies policies (want 7)"
+  [ "$open_before" -gt 0 ] && [ "$open_after" = 0 ] && [ "$argocd_peers" = "$open_before" ] && [ "$argocd_policies" = 6 ] \
+    && ok "fence: Argo CD's $open_before rules that admitted every namespace admit the platform alone, and none of its six policies admits every namespace" \
+    || bad "fence: Argo CD's policies: $open_before rules admitted every namespace before the patches, $open_after after, $argocd_peers admit the platform, $argocd_policies policies (want 6)"
 else
   bad "fence: Argo CD's patches do not apply: $(head -c 300 "$work/fence-argocd.err")"
 fi
@@ -3680,11 +3680,17 @@ oa_app="$work/oidc-argocd/registry/clusters/demo-oa/components/argocd.yaml"
   && ok "oidc-argocd: the argocd Application carries two patches, each naming its ConfigMap and no target" \
   || bad "oidc-argocd: the argocd Application's patches are $(yq -o json -I0 '.spec.source.kustomize.patches' "$oa_app")"
 kubectl kustomize "$work/oidc-argocd/components/argocd" >"$work/oidc-argocd-base.yaml"
-# Argo CD signs people in through Infrared or not at all, so the bundled Dex runs
-# no pod: zero replicas, not a delete, since the argocd Application does not prune.
-[ "$(yq -N -r 'select(.kind == "Deployment" and .metadata.name == "argocd-dex-server") | .spec.replicas' "$work/oidc-argocd-base.yaml")" = 0 ] \
-  && ok "argocd: the bundled Dex runs no pod (zero replicas), and its other objects stay as vendored" \
-  || bad "argocd: the bundled Dex's Deployment has replicas other than 0"
+# Argo CD signs people in through Infrared or not at all, so the bundled Dex's six
+# objects are not built (argocd-dex-server.yaml): the build is the vendored
+# install.yaml without them, beside the Namespace. An Argo CD bump that adds or
+# renames a Dex object fails here, rather than leaving one built.
+argocd_dex_re='^[A-Za-z]+/argocd-dex-server(-network-policy)?$'
+argocd_vendored="$(yq -N -r '.kind + "/" + .metadata.name' "$work/oidc-argocd/components/argocd/install.yaml" | sort)"
+argocd_dex="$(grep -E "$argocd_dex_re" <<<"$argocd_vendored" | tr '\n' ' ' | sed 's/ $//')"
+[ "$argocd_dex" = "Deployment/argocd-dex-server NetworkPolicy/argocd-dex-server-network-policy Role/argocd-dex-server RoleBinding/argocd-dex-server Service/argocd-dex-server ServiceAccount/argocd-dex-server" ] \
+  && [ "$(yq -N -r '.kind + "/" + .metadata.name' "$work/oidc-argocd-base.yaml" | grep -v -x 'Namespace/argocd' | sort)" = "$(grep -v -E "$argocd_dex_re" <<<"$argocd_vendored")" ] \
+  && ok "argocd: the build is the vendored Argo CD without Dex's six objects, beside its Namespace" \
+  || bad "argocd: the build is not the vendored Argo CD less Dex's six objects (the vendored Dex objects: $argocd_dex)"
 if argocd_build oidc-argocd demo-oa "$work/oidc-argocd-built.yaml"; then
   got="$(cm_data "$work/oidc-argocd-built.yaml" argocd-cm | jq -S -c '{url, "oidc.config"}')"
   [ "$got" = "$argocd_cm_want" ] \
@@ -3738,7 +3744,7 @@ elif grep -q 'no resource matches strategic merge patch "ConfigMap.v1.\[noGrp\]/
 else
   bad "oidc-argocd: without argocd-rbac-cm the build fails for another reason: $(head -c 300 "$work/oidc-argocd-gone-built.yaml.err")"
 fi
-# Beside the network fence (the home's shape): one list, the fence's six
+# Beside the network fence (the home's shape): one list, the fence's five
 # patches first as the fence alone renders them, then the sign-in's two; both
 # sets apply in one build.
 yq -p json -o json '. + {"NetworkPolicies": true}' "$work/oidc-argocd.json" >"$work/oidc-argocd-fenced.json"
@@ -3747,11 +3753,11 @@ yq -p json -o json '. + {"NetworkPolicies": true}' "$work/gateway.json" >"$work/
 "$work/render" -out "$work/argocd-fence-alone" -cluster demo-of -flavor k3s -build-registry "" -data "$work/argocd-fence-alone.json" >/dev/null
 of_app="$work/oidc-argocd-fenced/registry/clusters/demo-of/components/argocd.yaml"
 fa_app="$work/argocd-fence-alone/registry/clusters/demo-of/components/argocd.yaml"
-[ "$(yq -o json -I0 '.spec.source.kustomize.patches[0:6]' "$of_app")" = "$(yq -o json -I0 '.spec.source.kustomize.patches' "$fa_app")" ] \
-  && [ "$(yq -o json -I0 '.spec.source.kustomize.patches[6:]' "$of_app")" = "$(yq -o json -I0 '.spec.source.kustomize.patches' "$oa_app")" ] \
-  && [ "$(yq '.spec.source.kustomize.patches | length' "$fa_app")" = 6 ] \
-  && ok "oidc-argocd-fenced: one patches list, the fence's six as the fence alone renders them, then the sign-in's two" \
-  || bad "oidc-argocd-fenced: the argocd Application's patches are not the fence's six and the sign-in's two"
+[ "$(yq -o json -I0 '.spec.source.kustomize.patches[0:5]' "$of_app")" = "$(yq -o json -I0 '.spec.source.kustomize.patches' "$fa_app")" ] \
+  && [ "$(yq -o json -I0 '.spec.source.kustomize.patches[5:]' "$of_app")" = "$(yq -o json -I0 '.spec.source.kustomize.patches' "$oa_app")" ] \
+  && [ "$(yq '.spec.source.kustomize.patches | length' "$fa_app")" = 5 ] \
+  && ok "oidc-argocd-fenced: one patches list, the fence's five as the fence alone renders them, then the sign-in's two" \
+  || bad "oidc-argocd-fenced: the argocd Application's patches are not the fence's five and the sign-in's two"
 if argocd_build oidc-argocd-fenced demo-of "$work/oidc-argocd-fenced-built.yaml"; then
   [ "$(argocd_count "$argocd_open" "$work/oidc-argocd-fenced-built.yaml")" = 0 ] \
     && [ "$(cm_data "$work/oidc-argocd-fenced-built.yaml" argocd-cm | jq -S -c '{url, "oidc.config"}')" = "$argocd_cm_want" ] \
