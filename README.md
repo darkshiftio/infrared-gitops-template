@@ -419,8 +419,10 @@ be Healthy.
 
 `components/argocd` patches upstream with `server.insecure: "true"` (access
 is by port-forward), `kustomize.buildOptions: --enable-helm` and
-`application.resourceTrackingMethod: annotation`. The `argocd` Application
-does not prune automatically. With `.OIDC`, `.ArgoCDURL` and `.InfraredHost`,
+`application.resourceTrackingMethod: annotation`, and gives the bundled Dex no
+replicas: Argo CD signs people in through Infrared or not at all, and nothing
+sets `dex.config`. The `argocd` Application does not prune automatically, which
+is why Dex is scaled to zero, not deleted. With `.OIDC`, `.ArgoCDURL` and `.InfraredHost`,
 its own patches give `argocd-cm` and `argocd-rbac-cm` Argo CD's sign-in through
 Infrared (see "Argo CD's sign-in through Infrared"), beside the network fence's
 when it is on; `components/argocd` stays as vendored, so the operator's

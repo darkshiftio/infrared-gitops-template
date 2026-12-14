@@ -3680,6 +3680,11 @@ oa_app="$work/oidc-argocd/registry/clusters/demo-oa/components/argocd.yaml"
   && ok "oidc-argocd: the argocd Application carries two patches, each naming its ConfigMap and no target" \
   || bad "oidc-argocd: the argocd Application's patches are $(yq -o json -I0 '.spec.source.kustomize.patches' "$oa_app")"
 kubectl kustomize "$work/oidc-argocd/components/argocd" >"$work/oidc-argocd-base.yaml"
+# Argo CD signs people in through Infrared or not at all, so the bundled Dex runs
+# no pod: zero replicas, not a delete, since the argocd Application does not prune.
+[ "$(yq -N -r 'select(.kind == "Deployment" and .metadata.name == "argocd-dex-server") | .spec.replicas' "$work/oidc-argocd-base.yaml")" = 0 ] \
+  && ok "argocd: the bundled Dex runs no pod (zero replicas), and its other objects stay as vendored" \
+  || bad "argocd: the bundled Dex's Deployment has replicas other than 0"
 if argocd_build oidc-argocd demo-oa "$work/oidc-argocd-built.yaml"; then
   got="$(cm_data "$work/oidc-argocd-built.yaml" argocd-cm | jq -S -c '{url, "oidc.config"}')"
   [ "$got" = "$argocd_cm_want" ] \

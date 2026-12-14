@@ -1,0 +1,15 @@
+# Strategic-merge patch on upstream's argocd-dex-server: no pod. Argo CD signs
+# people in through Infrared's own OpenID Connect provider (`oidc.config`, set
+# by the argocd Application's patches) or not at all, and nothing here sets
+# `dex.config`, so the bundled Dex had nothing to serve.
+#
+# Zero replicas rather than a delete: the argocd Application does not prune, so
+# an object taken out of this directory would stay on every running install
+# and leave the Application OutOfSync. The Deployment, its Service and its
+# NetworkPolicy stay, with no pod behind them.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-dex-server
+spec:
+  replicas: 0
