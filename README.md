@@ -419,10 +419,12 @@ be Healthy.
 
 `components/argocd` patches upstream with `server.insecure: "true"` (access
 is by port-forward), `kustomize.buildOptions: --enable-helm` and
-`application.resourceTrackingMethod: annotation`, and gives the bundled Dex no
-replicas: Argo CD signs people in through Infrared or not at all, and nothing
-sets `dex.config`. The `argocd` Application does not prune automatically, which
-is why Dex is scaled to zero, not deleted. With `.OIDC`, `.ArgoCDURL` and `.InfraredHost`,
+`application.resourceTrackingMethod: annotation`, and leaves the bundled Dex's
+six objects out (v0.1.56; zero replicas in v0.1.55): Argo CD signs people in
+through Infrared or not at all, and nothing sets `dex.config`. The `argocd`
+Application does not prune automatically, so an install that ran Dex keeps its
+objects, OutOfSync, until they are deleted once by hand (the commands are in
+`components/argocd/argocd-dex-server.yaml`). With `.OIDC`, `.ArgoCDURL` and `.InfraredHost`,
 its own patches give `argocd-cm` and `argocd-rbac-cm` Argo CD's sign-in through
 Infrared (see "Argo CD's sign-in through Infrared"), beside the network fence's
 when it is on; `components/argocd` stays as vendored, so the operator's
@@ -1956,7 +1958,7 @@ for the platform.
 | `monitoring` | `infrared-fence` (the metrics stack's `extraObjects`, or `telemetry`) | the platform; with `.MetricsAuth` every pod but the metrics' door, and at `enforced` but the stack's own components too, which have policies of their own (see "The metrics' door") |
 | `ate-system`, but the API's and the router's pods | `infrared-fence` (`substrate`) | the platform; the API and the router keep their own two policies alone |
 | `ate-workers`, `podcertificate-controller-system` | `infrared-fence` (`substrate-actors`, `substrate-podcert`) | the platform |
-| `argocd` | Argo CD's own seven, six of them patched (the `argocd` Application) | the platform, where each admitted every namespace: the server, and the metrics of the controller (whose `argocd_app_info` names every org's Applications), the repo server, the ApplicationSet controller, Dex and notifications. Redis's admits Argo CD's own pods alone already. Each patch tests the vendored value first, so an Argo CD bump that moves it fails the sync rather than patching the wrong rule |
+| `argocd` | Argo CD's own six, five of them patched (the `argocd` Application; Dex's is not built since v0.1.56) | the platform, where each admitted every namespace: the server, and the metrics of the controller (whose `argocd_app_info` names every org's Applications), the repo server, the ApplicationSet controller and notifications. Redis's admits Argo CD's own pods alone already. Each patch tests the vendored value first, so an Argo CD bump that moves it fails the sync rather than patching the wrong rule |
 | `infrared` | the Infrared chart's | the API admits its callers alone (the UI, MCP, the operator, the summary video Jobs, Envoy for zones' sign-in checks, Alertmanager, Grafana, vmagent); every other pod the platform; Gitea the org's runners and builds on 3000; the MCP server the steps that may use it on 8081 |
 
 Two namespaces have none. `registry`: every node's containerd pulls from Zot
