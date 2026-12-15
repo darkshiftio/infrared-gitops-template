@@ -9,10 +9,14 @@
 # from the management cluster (infrared-platform-tokens, key
 # cloudflare-tunnel-credentials-<cluster>); nothing in git holds it.
 #
-# Its routes: *.[[ .PlatformDomain ]] to Envoy's Service edge over plain HTTP,
-# each request by its own name; anything else 404. A zone's name reaches this
-# tunnel once its record, or the wildcard's, is a proxied CNAME to
-# <tunnel UUID>.cfargotunnel.com, made by a person: nothing here writes DNS.
+# Its routes: every name to Envoy's Service edge over plain HTTP, each request
+# by its own name. Envoy answers 404 for a name no listener holds: one under
+# [[ .PlatformDomain ]], on the Gateway's own listener, or a zone's address
+# outside it, a Cloudflare for SaaS custom hostname whose origin Infrared
+# points at this cluster (<cluster>-origin.<root>), on the zone's own
+# ListenerSet, which Infrared writes for that zone's Verified addresses alone.
+# A zone's name under [[ .PlatformDomain ]] reaches this tunnel once its record
+# is a proxied CNAME to <tunnel UUID>.cfargotunnel.com, which Infrared writes.
 #
 # Two replicas, never on one node, so a node that goes takes one and none of
 # the names. cloudflared reads its config only at start.
@@ -30,9 +34,7 @@ data:
     metrics: 0.0.0.0:2000
     no-autoupdate: true
     ingress:
-      - hostname: [[ printf "*.%s" .PlatformDomain | quote ]]
-        service: http://edge.envoy-gateway-system.svc.cluster.local:80
-      - service: http_status:404
+      - service: http://edge.envoy-gateway-system.svc.cluster.local:80
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -57,6 +59,10 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: cloudflared
+      annotations:
+        # cloudflared reads its config only at start: a change to the
+        # ConfigMap above bumps this, so the pods roll.
+        infrared.darkshift.io/config-revision: "2"
     spec:
       affinity:
         podAntiAffinity:

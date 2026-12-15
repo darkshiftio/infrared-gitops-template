@@ -15,7 +15,10 @@
 # which a zone's Application gives its namespace). *.[[ .PlatformDomain ]]
 # matches a name at any depth, an org's label included
 # (<zone>.<org label>.[[ .PlatformDomain ]]). A zone's own addresses outside the
-# platform domain are served on the management cluster's edge alone.
+# platform domain are listeners of the zone's own ListenerSet in this namespace
+# (allowedListeners: Same), plain HTTP like this one, which Infrared writes for
+# the zone's Verified addresses alone, each taking routes from that zone's
+# namespace only.
 #
 # Every Gateway API default is written out, so Argo CD compares like with like.
 # =============================================================================
@@ -63,6 +66,9 @@ metadata:
   namespace: envoy-gateway-system
 spec:
   gatewayClassName: edge
+  allowedListeners:
+    namespaces:
+      from: Same
   listeners:
     - name: https
       protocol: HTTP
