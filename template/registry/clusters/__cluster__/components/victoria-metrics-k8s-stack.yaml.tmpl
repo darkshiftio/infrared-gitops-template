@@ -382,6 +382,38 @@ spec:
                   matchers:
                     - alertname="ScrapePoolHasNoTargets"
                     - scrape_job=~"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*"
+                # Two of the stack's own pools are empty until an install has
+                # what they read: cadvisor-spot until a Spot node joins, and
+                # zone-apps until a zone's Service asks to be scraped. Each
+                # held an Incident open on saas for as long as that lasted
+                # (install-h54pf from 2026-11-17, install-mqp2t from
+                # 2026-12-10; workspace TODO 1045), and nothing was wrong.
+                - receiver: none
+                  matchers:
+                    - alertname="ScrapePoolHasNoTargets"
+                    - scrape_job=~"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*"
+            # One cause, one Incident (workspace TODO 1045). A target vmagent
+            # cannot scrape fires TargetDown, and with it vmagent's own
+            # TooManyScrapeErrors and TooManyLogs (each failed scrape is a
+            # warn line): three Incidents for one target on saas on
+            # 2026-12-10. A Deployment short of replicas fires
+            # KubeDeploymentReplicasMismatch, and its pod KubePodNotReady: two
+            # for one stuck pod. While the first of each fires, the others
+            # are muted; they notify again if it clears and they have not.
+            # The pod's alert carries no workload label, so the second rule
+            # matches on the namespace: an unready pod of another workload
+            # there is muted too while the Deployment's alert stands.
+            inhibit_rules:
+              - source_matchers:
+                  - alertname="TargetDown"
+                target_matchers:
+                  - alertname=~"TooManyScrapeErrors|TooManyLogs"
+                  - job=~"vmagent.*"
+              - source_matchers:
+                  - alertname="KubeDeploymentReplicasMismatch"
+                target_matchers:
+                  - alertname="KubePodNotReady"
+                equal: [namespace]
             receivers:
               - name: infrared-platform
                 webhook_configs:
@@ -1453,10 +1485,14 @@ spec:
                         summary: "A remote write of this install's vmagent ({{ `{{ $labels.url }}` }}) has been refused for 15 minutes: the plane's token, or the store."
 [[- end ]]
           # KubeJobFailed, in place of the chart's (defaultRules, above). A Job
-          # no CronJob owns alerts while it stands failed, as before. A
-          # CronJob's Job alerts only while it is the newest Job that CronJob
-          # started, so the next run's start ends it and a later run that
-          # fails fires it again. No infrared_platform label and the Job's
+          # neither a CronJob nor a Cluster owns alerts while it stands
+          # failed, as before. A CronJob's Job alerts only while it is the
+          # newest Job that CronJob started, so the next run's start ends it
+          # and a later run that fails fires it again. The operator's tofu
+          # Jobs, which a Cluster owns and keeps for a week, alert the same
+          # way: a plan that timed out alerted for that week though the
+          # Cluster's next plan and apply passed (saas, install-82zsb and
+          # install-xg2lr; workspace TODO 1045). No infrared_platform label and the Job's
           # own namespace, so an org's Job takes the org's route, as the
           # chart's did. The platform label keeps it to this install's own
           # series.
@@ -1473,21 +1509,21 @@ spec:
                       expr: |-
                         (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
                         unless on (namespace, job_name)
-                          kube_job_owner{job="kube-state-metrics", owner_kind="CronJob", platform="[[ $platform ]]"}
+                          kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"}
                         or
                         (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
                         and on (namespace, job_name)
                         (
-                            max by (namespace, job_name, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind="CronJob", platform="[[ $platform ]]"})
+                            max by (namespace, job_name, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"})
                           == on (namespace, owner_name) group_left ()
-                            max by (namespace, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind="CronJob", platform="[[ $platform ]]"})
+                            max by (namespace, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"})
                         )
                       for: 15m
                       labels:
                         severity: warning
                       annotations:
                         summary: Job failed to complete.
-                        description: "Job {{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.job_name }}` }} failed to complete. A CronJob's Job alerts only while it is that CronJob's newest: the next run's start ends the alert."
+                        description: "Job {{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.job_name }}` }} failed to complete. A CronJob's Job, or a Cluster's, alerts only while it is its owner's newest: the next run's start ends the alert."
           # The Fleet dashboard (infrared-docs-internal ADR 0044, P10): every
           # platform's numbers side by side, hosted's own and each Mac's stack
           # that pushes to this store through infrared-api's write path, by the
@@ -4961,10 +4997,18 @@ spec:
               name: edge-envoy
               namespace: envoy-gateway-system
             spec:
+              # The edge's Envoy alone. An org's network service runs an
+              # Envoy of its own in this namespace (gateway net, the
+              # operator's), which serves TCP and UDP, has none of these
+              # series, and admits no scrape: its policy opens its listeners'
+              # ports only. Selected, it was a target down for good, and
+              # three Incidents (workspace TODO 1045).
               selector:
                 matchLabels:
                   app.kubernetes.io/component: proxy
                   app.kubernetes.io/managed-by: envoy-gateway
+                  gateway.envoyproxy.io/owning-gateway-name: edge
+                  gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway-system
               podMetricsEndpoints:
                 - port: metrics
                   path: /stats/prometheus
