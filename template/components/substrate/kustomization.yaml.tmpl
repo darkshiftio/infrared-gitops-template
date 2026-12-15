@@ -316,6 +316,34 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: "--ingress-allowed-spiffe-ids=spiffe://cluster.local/ns/[[ .InfraredNamespace ]]/sa/infrared-operator"
+  # The router's Envoy restarts when it stays unready. The router container
+  # drains Envoy whenever it stops, a restart of that one container included,
+  # and upstream gives Envoy no liveness probe: a drained Envoy answers 503 on
+  # /ready until its own container restarts, which nothing asked for. On saas
+  # the router restarted at 15:49 UTC on 2026-12-13 and the pod, the only one,
+  # stayed 1/2 and out of its Service for two days, until a person deleted it
+  # (workspace TODO 1051). Two minutes unready is past the whole shutdown
+  # sequence (terminationGracePeriodSeconds, 60), so a pod that is terminating
+  # is never restarted by this.
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: atenet-router
+      namespace: ate-system
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/1/name
+        value: envoy
+      - op: add
+        path: /spec/template/spec/containers/1/livenessProbe
+        value:
+          httpGet:
+            path: /ready
+            port: envoy-metrics
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          failureThreshold: 12
   # The egress gateway verifies actors' certificates against the -v1 actor CA.
   - patch: |-
       apiVersion: apps/v1

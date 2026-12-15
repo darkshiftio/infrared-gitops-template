@@ -2483,9 +2483,10 @@ for v in "${variants[@]}"; do
     [ "$(arg ate-api-server --authz-bootstrap-owners)" = "--authz-bootstrap-owners=system:serviceaccount:infrared:infrared-operator" ] \
       && [ "$(arg atenet-router --ingress-allowed-spiffe-ids)" = "--ingress-allowed-spiffe-ids=spiffe://cluster.local/ns/infrared/sa/infrared-operator" ] \
       && [ "$(arg ate-idp-server --issuer)" = "--issuer=https://idp.ate-system.svc" ] \
+      && [ "$(sel "$s" 'select(.kind == "Deployment" and .metadata.name == "atenet-router") | .spec.template.spec.containers[] | select(.name == "envoy") | .livenessProbe | .httpGet.path + " " + .httpGet.port + " " + (.periodSeconds * .failureThreshold | tostring)')" = "/ready envoy-metrics 120" ] \
       && [ "$(arg ate-api-server --snapshot-location)" = "--snapshot-location=@env" ] \
       && [ -z "$(sel "$s" 'select(.kind == "Deployment") | .spec.template.spec.containers[].args[]? | select(test("^--preview"))')" ] \
-      && ok "$variant: the API's one bootstrap owner and the router's one client are Infrared's operator; the identity provider serves the API's issuer; no preview gate" \
+      && ok "$variant: the API's one bootstrap owner and the router's one client are Infrared's operator; the identity provider serves the API's issuer; the router's Envoy restarts after two minutes unready; no preview gate" \
       || bad "$variant: the API's owner, the router's allowlist or the identity provider's issuer is wrong"
     # The -v1 pools on the API, the identity provider and the egress gateway;
     # the egress CA under upstream's name; no pod certificate with
