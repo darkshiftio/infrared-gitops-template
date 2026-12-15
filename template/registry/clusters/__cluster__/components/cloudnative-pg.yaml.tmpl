@@ -41,8 +41,13 @@ spec:
             requests:
               cpu: 50m
               memory: 128Mi
+            # A ceiling, not a reservation: the request is what the node sets
+            # aside. At 512Mi the operator was OOMKilled 21 seconds after every
+            # start on the home, before its first reconcile, so the one Postgres
+            # instance a node drain removed (enablePDB: false in
+            # components/postgres) was never recreated (2026-12-15).
             limits:
-              memory: 512Mi
+              memory: 2Gi
 [[- if and .Backup.Bucket .PostgresArchive.Enabled ]]
     - repoURL: https://cloudnative-pg.github.io/charts
       chart: plugin-barman-cloud
