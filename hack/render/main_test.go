@@ -1831,6 +1831,111 @@ func TestPrivateEdge(t *testing.T) {
 	}
 }
 
+// The tenants' store (infrared-docs-internal ADR 0120): off, no file of it
+// holds an object; on, this cluster gets it only where it runs CloudNativePG
+// for the platform's stores, and each workload cluster with an edge of its own
+// gets CloudNativePG and the store, in the AppProject zone-edges.
+func TestTenantStores(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.json")
+	if err := os.WriteFile(path, []byte(`{"clusterName": "c1", "TenantStores": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var loaded Data
+	if err := mergeDataFile(&loaded, path); err != nil || !loaded.TenantStores {
+		t.Fatalf("loaded TenantStores %t, %v", loaded.TenantStores, err)
+	}
+	base := Data{ClusterName: "c1", ClusterFlavor: "k3s", GitopsRepoURL: "https://github.com/acme/gitops",
+		DefaultBranch: "main", InfraredChartRepo: "ghcr.io/darkshiftio/charts", InfraredChartVersion: "0.1.0",
+		InfraredNamespace: "infrared", TemplateVersion: "v0.1.0", Edge: "gateway", PlatformDomain: "darkshift.cloud",
+		InfraredHost: "infrared.darkshift.io", TunnelID: "6ff42ae2-765d-4adf-8112-31c55c1551ef"}
+	const apps = "registry/clusters/c1/components/tenant-stores.yaml"
+	files := []string{apps, "components/tenant-stores/kustomization.yaml", "components/tenant-stores/cluster.yaml",
+		"components/tenant-stores/fence.yaml"}
+	render := func(change func(*Data)) map[string]string {
+		t.Helper()
+		d := base
+		change(&d)
+		out := filepath.Join(t.TempDir(), "out")
+		if _, err := Render(filepath.Join("..", "..", "template"), out, d); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, f := range append(files, "components/appprojects/appprojects.yaml") {
+			b, err := os.ReadFile(filepath.Join(out, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got[f] = string(b)
+		}
+		return got
+	}
+	objects := func(s string) bool {
+		for l := range strings.SplitSeq(s, "\n") {
+			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+				return true
+			}
+		}
+		return false
+	}
+	zone := []ZoneEdge{{Cluster: "zone-a", TunnelID: "0a1b2c3d-1111-4222-8333-444455556666"}}
+
+	off := render(func(d *Data) { d.Stores, d.ZoneEdges = true, zone })
+	for _, f := range files {
+		if objects(off[f]) {
+			t.Errorf("with the tenants' store off %s holds an object", f)
+		}
+	}
+	if strings.Contains(off["components/appprojects/appprojects.yaml"], "tenant-stores") {
+		t.Error("with the tenants' store off the AppProjects name it")
+	}
+
+	// On, with neither the platform's stores nor a workload cluster's edge: the
+	// component is there, and no Application points at it.
+	if alone := render(func(d *Data) { d.TenantStores = true }); objects(alone[apps]) || !objects(alone["components/tenant-stores/cluster.yaml"]) {
+		t.Error("the tenants' store with nowhere to run: want the component and no Application")
+	}
+
+	// On this cluster, with the platform's stores; not with CloudNativePG disabled.
+	here := render(func(d *Data) { d.TenantStores, d.Stores = true, true })
+	if strings.Count(here[apps], "kind: Application") != 1 || !strings.Contains(here[apps], "project: platform\n") ||
+		!strings.Contains(here[apps], "path: components/tenant-stores\n") || strings.Contains(here[apps], "finalizers") {
+		t.Errorf("on this cluster: %s", here[apps])
+	}
+	if disabled := render(func(d *Data) { d.TenantStores, d.Stores, d.Disabled = true, true, []string{"cloudnative-pg"} }); objects(disabled[apps]) {
+		t.Error("with CloudNativePG disabled the tenants' store is still rendered on this cluster")
+	}
+	cluster := here["components/tenant-stores/cluster.yaml"]
+	for _, want := range []string{"namespace: tenant-stores\n", "- host sameuser all all scram-sha-256\n", "- host all all all reject\n", "instances: 1\n"} {
+		if !strings.Contains(cluster, want) {
+			t.Errorf("the Cluster lacks %q", want)
+		}
+	}
+	if strings.Contains(cluster, "namespace: stores\n") {
+		t.Error("the tenants' Cluster is in the platform's namespace")
+	}
+	fence := here["components/tenant-stores/fence.yaml"]
+	if !strings.Contains(fence, "key: infrared.darkshift.io/zone\n") || strings.Count(fence, "port: 5432\n") != 1 {
+		t.Errorf("the fence: %s", fence)
+	}
+
+	// On a workload cluster with an edge of its own, without the platform's stores here.
+	zones := render(func(d *Data) { d.TenantStores, d.ZoneEdges = true, zone })
+	if strings.Count(zones[apps], "kind: Application") != 2 || strings.Count(zones[apps], "project: zone-edges\n") != 2 ||
+		strings.Count(zones[apps], "    name: zone-a\n") != 2 || strings.Contains(zones[apps], "kubernetes.default.svc") {
+		t.Errorf("on a workload cluster: %s", zones[apps])
+	}
+	projects := zones["components/appprojects/appprojects.yaml"]
+	for _, want := range []string{"      namespace: cnpg-system\n", "      namespace: tenant-stores\n", "https://cloudnative-pg.github.io/charts"} {
+		if !strings.Contains(projects, want) {
+			t.Errorf("the AppProject zone-edges lacks %q", want)
+		}
+	}
+	// Both: three Applications.
+	if both := render(func(d *Data) { d.TenantStores, d.Stores, d.ZoneEdges = true, true, zone }); strings.Count(both[apps], "kind: Application") != 3 {
+		t.Errorf("on both: %d Applications", strings.Count(both[apps], "kind: Application"))
+	}
+}
+
 // Each workload cluster's own edge (infrared-docs-internal ADR 0104 D2): the
 // operator hands ZoneEdges by its Go name, absent is none; they need a gateway
 // edge with a platform domain and Infrared's own name, and no private edge;

@@ -212,6 +212,12 @@ type Data struct {
 	// default, spreads it over three nodes as before; without Stores it
 	// changes nothing.
 	StoresSingleNode bool `json:"StoresSingleNode"`
+	// TenantStores is the operator's INFRARED_TENANT_STORES, the chart's
+	// operator.tenantStores (infrared-docs-internal ADR 0120): the tenants'
+	// store, a Postgres apart from the platform's own for the databases
+	// Products' zones ask for, on this cluster with Stores and on each of
+	// ZoneEdges' clusters. False, the default, renders the files as before.
+	TenantStores bool `json:"TenantStores,omitempty"`
 	// Backup is the destination of the install's backups, outside the cluster:
 	// the Installation's spec.backup.destination, which the operator seeds from
 	// the chart's INFRARED_BACKUP. An empty Bucket turns backups off, and with
@@ -889,6 +895,7 @@ func main() {
 	flag.BoolVar(&d.SubstrateCapable, "substrate-capable", false, "SubstrateCapable: the preflight's result")
 	flag.BoolVar(&d.Stores, "stores", false, "Stores: the platform's own Postgres and SeaweedFS")
 	flag.BoolVar(&d.StoresSingleNode, "stores-single-node", false, "StoresSingleNode: with Stores, SeaweedFS on the cluster's one node, every file once")
+	flag.BoolVar(&d.TenantStores, "tenant-stores", false, "TenantStores: the tenants' Postgres, for the databases zones ask for (ADR 0120)")
 	flag.Var(backupFlag{&d.Backup}, "backup", `Backup, as JSON: {"bucket": "...", "endpoint": "https://...", "region": "...", "prefix": "...", "provider": "gcs"} (empty: no backups)`)
 	flag.Var(disabledFlag{&d.Disabled}, "disabled", `Disabled, as a JSON array of component names: ["infisical"] (empty: none)`)
 	flag.StringVar(&d.Forge, "forge", "", `Forge: "" (GitHub, as before) or "gitea"`)
@@ -1019,6 +1026,7 @@ func mergeDataFile(d *Data, path string) error {
 		"substrate-capable":      func() { d.SubstrateCapable = explicit.SubstrateCapable },
 		"stores":                 func() { d.Stores = explicit.Stores },
 		"stores-single-node":     func() { d.StoresSingleNode = explicit.StoresSingleNode },
+		"tenant-stores":          func() { d.TenantStores = explicit.TenantStores },
 		"backup":                 func() { d.Backup = explicit.Backup },
 		"disabled":               func() { d.Disabled = explicit.Disabled },
 		"forge":                  func() { d.Forge = explicit.Forge },

@@ -1,0 +1,50 @@
+[[- if .TenantStores -]]
+# =============================================================================
+# tenant-stores/postgres: the tenants' Postgres, a CloudNativePG Cluster.
+# =============================================================================
+# One instance on one volume of 20 GiB from the cluster's default
+# StorageClass. It holds no record of the platform: a tenant's load, a full
+# volume or a fault here reaches no install's own store (ADR 0120).
+#
+# The operator makes a DatabaseRole and a Database for each zone that asks for
+# one, the two of the same name. The access rules below let a role into the
+# database of its own name alone (sameuser), from any pod the fence admits,
+# and refuse every other sign-in over the network; CloudNativePG's own rules,
+# which come first, keep its local and replication access. TLS is offered with
+# the cluster's own certificate and not required: a client that verifies it
+# would refuse it.
+#
+# One instance cannot move while a disruption budget protects it, so there is
+# none: a node drain restarts Postgres elsewhere, a minute or so of downtime
+# for every tenant's database on this cluster.
+# =============================================================================
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres
+  namespace: tenant-stores
+spec:
+  description: The tenants' Postgres, a database and a role for each zone that asks for one
+  instances: 1
+  # PostgreSQL 18.6 with the standard extensions (pgvector among them), by
+  # digest: the image the platform's own Postgres runs.
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-standard-trixie@sha256:f89a40f4d74aa6e0900917eaf6299b125a6382eb02fd4ee5d46f55bcbf7e5726
+  enablePDB: false
+  postgresql:
+    parameters:
+      # Each zone's database is capped at 20 connections by the operator.
+      max_connections: "200"
+    pg_hba:
+      - host sameuser all all scram-sha-256
+      - host all all all reject
+  storage:
+    size: 20Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+[[- else -]]
+# The tenants' store is off (INFRARED_TENANT_STORES): no Postgres for tenants.
+[[- end ]]
