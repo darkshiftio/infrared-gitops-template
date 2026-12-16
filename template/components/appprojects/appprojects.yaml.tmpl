@@ -146,12 +146,22 @@ spec:
     - [[ .GitopsRepoURL ]]
     - docker.io/envoyproxy
     - https://prometheus-community.github.io/helm-charts
+[[- if .TenantStores ]]
+    # The tenants' store on each (TenantStores, ADR 0120): CloudNativePG's chart.
+    - https://cloudnative-pg.github.io/charts
+[[- end ]]
   destinations:
 [[- range .ZoneEdges ]]
     - name: [[ .Cluster ]]
       namespace: envoy-gateway-system
     - name: [[ .Cluster ]]
       namespace: infrared-metrics
+[[- if $.TenantStores ]]
+    - name: [[ .Cluster ]]
+      namespace: cnpg-system
+    - name: [[ .Cluster ]]
+      namespace: tenant-stores
+[[- end ]]
 [[- end ]]
   clusterResourceWhitelist:
     - group: "*"

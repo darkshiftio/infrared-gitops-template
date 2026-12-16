@@ -50,6 +50,12 @@ STORES   ?= false
 # one node, every file written once (as INFRARED_STORES_SINGLE_NODE). E.g.
 # make render STORES=true STORES_SINGLE_NODE=true
 STORES_SINGLE_NODE ?= false
+# TENANT_STORES: true renders the tenants' store, a Postgres apart from the
+# platform's own for the databases zones ask for: on this cluster with
+# STORES=true, and on each workload cluster with an edge of its own (as
+# INFRARED_TENANT_STORES, infrared-docs-internal ADR 0120). E.g.
+# make render STORES=true TENANT_STORES=true
+TENANT_STORES ?= false
 BACKUP   ?=
 DISABLED ?=
 CLOUD    ?=
@@ -152,7 +158,7 @@ render:
 		-edge "$(EDGE)" -platform-domain "$(PLATFORM_DOMAIN)" -infrared-host "$(INFRARED_HOST)" -domain-token-key "$(DOMAIN_TOKEN_KEY)" \
 		-tunnel-id "$(TUNNEL_ID)" -tunnel-credentials-key "$(TUNNEL_CREDENTIALS_KEY)" -edge-proof-secret "$(EDGE_PROOF_SECRET)" \
 		-private-edge=$(PRIVATE_EDGE) \
-		-stores=$(STORES) -stores-single-node=$(STORES_SINGLE_NODE) -backup '$(BACKUP)' -disabled '$(DISABLED)' -cloud "$(CLOUD)" \
+		-stores=$(STORES) -stores-single-node=$(STORES_SINGLE_NODE) -tenant-stores=$(TENANT_STORES) -backup '$(BACKUP)' -disabled '$(DISABLED)' -cloud "$(CLOUD)" \
 		-forge "$(FORGE)" -forge-url "$(FORGE_URL)" -registry "$(REGISTRY)" \
 		-substrate-capable=$(SUBSTRATE_CAPABLE) -pull-secret "$(PULL_SECRET)" \
 		-substrate-registry "$(SUBSTRATE_REGISTRY)" -registry-token '$(REGISTRY_TOKEN)' \
