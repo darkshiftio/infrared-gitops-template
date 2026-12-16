@@ -1,0 +1,158 @@
+[[- $cnpg := true ]][[ range .Disabled ]][[ if eq . "cloudnative-pg" ]][[ $cnpg = false ]][[ end ]][[ end ]]
+[[- $here := and .TenantStores .Stores $cnpg ]]
+[[- $zones := and .TenantStores (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges ]]
+[[- if or $here $zones -]]
+# The tenants' store (components/tenant-stores, infrared-docs-internal ADR
+# 0120): a Postgres apart from the platform's own, for the databases Products'
+# zones ask for, on every cluster that runs tenants' zones and has
+# CloudNativePG. Wave 17, after CloudNativePG (16).
+#
+# No resources finalizer on any of them: removing an Application leaves the
+# Cluster and the tenants' data running, until a person deletes them.
+[[- if $here ]]
+#
+# On this cluster, which runs CloudNativePG for the platform's own stores.
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tenant-stores
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+    infrared.darkshift.io/layer: databases
+  annotations:
+    argocd.argoproj.io/sync-wave: "17"
+    # CloudNativePG's webhook fills in defaults; a server-side diff counts them
+    # as in sync.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+spec:
+  project: platform
+  source:
+    repoURL: [[ .GitopsRepoURL ]]
+    targetRevision: [[ .DefaultBranch ]]
+    path: components/tenant-stores
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tenant-stores
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+[[- end ]]
+[[- if $zones ]]
+[[- range .ZoneEdges ]]
+---
+# On [[ .Cluster ]], which runs zones behind an edge of its own: CloudNativePG
+# 1.30.1 (chart 0.29.1), the version this cluster's own runs, and the store.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tenant-stores-[[ .Cluster ]]-cloudnative-pg
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+    infrared.darkshift.io/layer: databases
+    infrared.darkshift.io/cluster: [[ .Cluster ]]
+  annotations:
+    argocd.argoproj.io/sync-wave: "16"
+spec:
+  project: zone-edges
+  source:
+    repoURL: https://cloudnative-pg.github.io/charts
+    chart: cloudnative-pg
+    targetRevision: 0.29.1
+    helm:
+      releaseName: cloudnative-pg
+      valuesObject:
+        image:
+          # The operator, by digest; the chart's tag is its appVersion.
+          tag: "1.30.1@sha256:923c267ec29636db3bee20f993d0ec4973fa22998e1adad37da79e4d32b5bc07"
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            memory: 1Gi
+  destination:
+    name: [[ .Cluster ]]
+    namespace: cnpg-system
+  # The operator writes its own webhook CA into these; that is not drift.
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[]?.clientConfig.caBundle
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[]?.clientConfig.caBundle
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
+      # CloudNativePG's CRDs outgrow the last-applied annotation.
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tenant-stores-[[ .Cluster ]]
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+    infrared.darkshift.io/layer: databases
+    infrared.darkshift.io/cluster: [[ .Cluster ]]
+  annotations:
+    argocd.argoproj.io/sync-wave: "17"
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+spec:
+  project: zone-edges
+  source:
+    repoURL: [[ $.GitopsRepoURL ]]
+    targetRevision: [[ $.DefaultBranch ]]
+    path: components/tenant-stores
+  destination:
+    name: [[ .Cluster ]]
+    namespace: tenant-stores
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+[[- end ]]
+[[- end ]]
+[[- else -]]
+# No cluster here runs the tenants' store (the operator's
+# INFRARED_TENANT_STORES, with the platform's own stores or a workload
+# cluster's edge), so this file holds no objects.
+[[- end ]]

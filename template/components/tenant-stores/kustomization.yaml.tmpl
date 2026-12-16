@@ -1,0 +1,15 @@
+[[- if .TenantStores -]]
+# The tenants' store (the `tenant-stores` Applications, wave 17;
+# infrared-docs-internal ADR 0120): one Postgres in the namespace
+# tenant-stores, apart from the platform's own in stores, for the databases
+# Products' zones ask for. The operator makes a role and a database in it for
+# each such zone. Every object names its own namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cluster.yaml
+  - fence.yaml
+[[- else -]]
+# The tenants' store is off (INFRARED_TENANT_STORES), so this component holds
+# no objects and no Application points at it.
+[[- end ]]
