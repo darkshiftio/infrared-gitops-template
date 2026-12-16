@@ -125,6 +125,11 @@ spec:
 # `io.buildpacks.stack.id` label. The run image is pinned, so kpack does NOT
 # rebase images onto a newer run image on its own: a stack bump is a reviewed
 # pull request, after which kpack rebases every Image (no rebuild needed).
+# 0.0.175, the newest on 2026-12-16: 0.0.162's glibc (2.39-0ubuntu8.12) carries
+# CVE-2026-136270, high with a fix, so every image's security evidence read not
+# safe; 0.0.175 scans with no finding that has a fix (workspace TODO 1058).
+# Digests from `crane digest docker.io/paketobuildpacks/<image>:<v>`; the build
+# and run images move together.
 # =============================================================================
 apiVersion: kpack.io/v1alpha2
 kind: ClusterStack
@@ -135,9 +140,9 @@ metadata:
 spec:
   id: io.buildpacks.stacks.noble
   buildImage:
-    image: docker.io/paketobuildpacks/ubuntu-noble-build:0.0.162@sha256:20752810c913fb51847cbf9159e0ad9769dd34db040cc89b6b588761269c68c4
+    image: docker.io/paketobuildpacks/ubuntu-noble-build:0.0.175@sha256:cd297ff1add51443bf0add9d193c3a264b3a84f1db0f1c5fca224b28eac5e730
   runImage:
-    image: docker.io/paketobuildpacks/ubuntu-noble-run:0.0.162@sha256:00209cf68f2a1ed1cdb2f5a9502384433f0194fa11e1a9ac674bd0a2b54601b5
+    image: docker.io/paketobuildpacks/ubuntu-noble-run:0.0.175@sha256:c32bc5a3e143daf98cd3f7c801b1fa5d78f68d87f77edde2ee03ccacf0e019ed
 ---
 # =============================================================================
 # The buildpacks lifecycle: what runs every build, and the launcher every image
