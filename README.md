@@ -383,13 +383,13 @@ pull secret, existing Secrets, build registry, and the install's settings in
 | — | `registry-<cluster>` (root) | this repo, `registry/clusters/<cluster>/components` | `.DefaultBranch` |
 | 0 | `appprojects` | `components/appprojects` | — |
 | 10 | `cert-manager` | https://charts.jetstack.io `cert-manager` | v1.21.4 |
-| 10 | `external-secrets` | https://charts.external-secrets.io `external-secrets` | 2.11.0 |
+| 10 | `external-secrets` | https://charts.external-secrets.io `external-secrets` | 2.15.0 |
 | 10 | `aws-load-balancer-controller` (eks only) | https://aws.github.io/eks-charts | 3.5.0 |
 | 11 | `platform-tokens` (gateway, backups, Substrate's pull secret, or the code index) | `components/platform-tokens`: ClusterSecretStore `infrared-platform` | — |
 | 11 | `envoy-gateway` (gateway only) | `docker.io/envoyproxy` `gateway-crds-helm` (its own CRDs) and `gateway-helm` | v1.9.5 |
-| 11 | `origin-ca-issuer` (gateway only, without a tunnel or the private edge) | `ghcr.io/cloudflare/origin-ca-issuer-charts` `origin-ca-issuer`, CRDs from https://github.com/cloudflare/origin-ca-issuer `deploy/crds` | chart 0.6.10, v0.15.0 |
-| 12 | `external-dns` (gateway only, without a tunnel or the private edge) | https://kubernetes-sigs.github.io/external-dns/ `external-dns` + `components/external-dns` | 1.22.0 (v0.22.0) |
-| 12 | `external-dns-domain` (gateway, with `.DomainTokenKey`, without a tunnel or the private edge) | the same chart as `external-dns`, release `external-dns-domain` in the namespace `external-dns`, + `components/external-dns-domain` | 1.22.0 (v0.22.0) |
+| 11 | `origin-ca-issuer` (gateway only, without a tunnel or the private edge) | `ghcr.io/cloudflare/origin-ca-issuer-charts` `origin-ca-issuer`, CRDs from https://github.com/cloudflare/origin-ca-issuer `deploy/crds` | chart 0.6.12, v0.15.2 |
+| 12 | `external-dns` (gateway only, without a tunnel or the private edge) | https://kubernetes-sigs.github.io/external-dns/ `external-dns` + `components/external-dns` | 1.24.0 (v0.24.0) |
+| 12 | `external-dns-domain` (gateway, with `.DomainTokenKey`, without a tunnel or the private edge) | the same chart as `external-dns`, release `external-dns-domain` in the namespace `external-dns`, + `components/external-dns-domain` | 1.24.0 (v0.24.0) |
 | 13 | `edge` (gateway, with a name) | `components/edge`; with `.TunnelID` cloudflared too (see "Behind a Cloudflare Tunnel" and "Beside the nodes' own ports") | with a tunnel, `docker.io/cloudflare/cloudflared` 2026.12.2, by digest |
 | 15 | `infisical` | cloudsmith `infisical-standalone` + `components/infisical` | 1.11.0 |
 | 16 | `cloudnative-pg` (Stores only) | https://cloudnative-pg.github.io/charts `cloudnative-pg`, with a backup bucket and the WAL archive (`.PostgresArchive.Enabled`) also `plugin-barman-cloud` + `components/cloudnative-pg` | chart 0.29.1 (CloudNativePG 1.30.1), chart 0.8.1 (Barman Cloud plugin 0.15.1), by digest |
@@ -752,7 +752,7 @@ its wave without a tunnel.
 With `.TunnelPublish` (the Installation's `spec.tunnel.publish`), the Gateway
 `edge` carries `external-dns.alpha.kubernetes.io/target` and
 `external-dns.kubernetes.io/target`, both `<TunnelID>.cfargotunnel.com`
-(external-dns v0.22.0 reads only the second by default, older releases only
+(external-dns v0.24.0 reads only the second by default, older releases only
 the first), which external-dns reads from the Gateway (and
 from a ListenerSet without one of its own): the names it publishes from the
 edge's labelled routes (`*.<PlatformDomain>`, `edge.<PlatformDomain>` and

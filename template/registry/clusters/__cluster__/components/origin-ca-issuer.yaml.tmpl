@@ -17,7 +17,7 @@
 # no name needs an origin certificate from Cloudflare, nor the token that asks
 # for one. This file holds no objects.
 [[- else if eq .Edge "gateway" -]]
-# Cloudflare's origin issuer (origin-ca-issuer v0.15.0): a cert-manager issuer
+# Cloudflare's origin issuer (origin-ca-issuer v0.15.2): a cert-manager issuer
 # that has Cloudflare's Origin CA sign the edge's certificate. Cloudflare trusts
 # those certificates and nothing else does, so every name served with one is
 # proxied by Cloudflare. Wave 11, after cert-manager (10).
@@ -42,11 +42,11 @@ spec:
   sources:
     # OriginIssuer and ClusterOriginIssuer.
     - repoURL: https://github.com/cloudflare/origin-ca-issuer
-      targetRevision: v0.15.0
+      targetRevision: v0.15.2
       path: deploy/crds
     - repoURL: ghcr.io/cloudflare/origin-ca-issuer-charts
       chart: origin-ca-issuer
-      targetRevision: 0.6.10
+      targetRevision: 0.6.12
       helm:
         releaseName: origin-ca-issuer
         valuesObject:
