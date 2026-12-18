@@ -28,8 +28,8 @@ jobs:
       # scripts/verify.sh); the checksum is the release's.
       - name: Install cloudflared
         env:
-          CLOUDFLARED_VERSION: 2026.10.5
-          CLOUDFLARED_SHA256: e1bc0cf084fd9e590554fe769a86b1db46701c3f847a43d902f7b974a4e16298
+          CLOUDFLARED_VERSION: 2026.12.2
+          CLOUDFLARED_SHA256: 758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2
         run: |
           curl -fsSL -o "$RUNNER_TEMP/cloudflared" \
             "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64"
