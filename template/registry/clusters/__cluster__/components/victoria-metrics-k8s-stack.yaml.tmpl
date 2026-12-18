@@ -47,8 +47,26 @@ spec:
           podSecurityContext:
             seccompProfile:
               type: RuntimeDefault
+          # v0.75.2, the newest patch of the operator the chart (0.68.0) ships,
+          # v0.75.0: built with a newer Go, it reads 0 critical and 8 high with a
+          # fix, where v0.75.0 read 3 and 21, and its config-reloader, which the
+          # operator names by its own version, likewise. v0.76.0 needs the CRDs
+          # and rules of the operator's chart 0.69, which only the stack's
+          # 0.100 line carries, with new majors of its other charts; until then
+          # the tag stays a tag, as the chart's default is (the chart composes
+          # repository:tag and nothing else).
+          image:
+            tag: v0.75.2
         vmsingle:
           spec:
+            # VictoriaMetrics v1.158.0, ahead of the chart's v1.153.0, as for
+            # vmagent, vmalert and vmauth below: 0 critical and 15 high with a
+            # fix (13 for vmauth), where v1.153.0 read 4 and 57. By tag: the
+            # operator reads each component's version from its tag. v1.158.0
+            # takes state-changing calls such as /snapshot/create by POST alone,
+            # which the nightly copy below uses.
+            image:
+              tag: v1.158.0
             # Not under useStrictSecurity, unlike vmagent, vmalert, Alertmanager
             # and vmauth: VMSingle runs as root, since its image names no user,
             # and its data on the claim is root's. Running it as 65534 means
@@ -73,7 +91,7 @@ spec:
             # T3), the same on every install: the home takes every install's
             # series through the API's write path, and a Mac's stack or a
             # broken exporter must not fill the store. VictoriaMetrics
-            # v1.153.0's own flags, which the operator passes as -<key>=<value>:
+            # v1.158.0's own flags, which the operator passes as -<key>=<value>:
             # at most 40 labels on a series (its default, said here so that a
             # change is a change here), and at most 2,000,000 new series an
             # hour and 5,000,000 a day, logged and dropped past that. The home
@@ -194,6 +212,8 @@ spec:
                   regex: "user\\.email|user\\.id|organization\\.id|user_email|user_id|organization_id"
 [[- end ]]
           spec:
+            image:
+              tag: v1.158.0
             # Both labels name this install. A Mac's stack writes platform and
             # cluster with the same value, <login>-<stack> (ADR 0044, the
             # telemetry component), so the Fleet dashboard groups by platform
@@ -281,6 +301,8 @@ spec:
 [[- end ]]
         vmalert:
           spec:
+            image:
+              tag: v1.158.0
             # Pod Security restricted, as vmagent's (above): vmalert keeps its
             # state in memory and holds no claim.
             useStrictSecurity: true
@@ -290,6 +312,13 @@ spec:
                 memory: 32Mi
         alertmanager:
           spec:
+            # Alertmanager v0.35.1, ahead of the chart's v0.34.0: 0 critical and
+            # 14 high with a fix, where v0.34.0 read 6 and 54. By tag, which the
+            # operator reads to choose Alertmanager's feature flags. v0.35.0's
+            # breaking changes are to --enable-feature=auto-gomemlimit and to
+            # the event recorder, neither of which this stack sets.
+            image:
+              tag: v0.35.1
             # Pod Security restricted, as vmagent's (above). Alertmanager's
             # image already runs as nobody, 65534, and its silences and
             # notification log are on an emptyDir: its storage stays off.
@@ -440,6 +469,8 @@ spec:
         vmauth:
           enabled: true
           spec:
+            image:
+              tag: v1.158.0
             port: "8427"
             internalListenPort: "8426"
             replicaCount: 2
@@ -504,6 +535,13 @@ spec:
 [[- end ]]
         grafana:
           enabled: true
+          # Grafana 13.4.0, distroless as the chart's own 13.2.2, by digest: 0
+          # critical and 98 high with a fix, where 13.2.2 read 46 and 406. Its
+          # breaking changes (the annotations API's alertId, the config section
+          # marketplace renamed plugins_marketplace) touch nothing set here.
+          image:
+            tag: 13.4.0-distroless
+            sha: c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c
           # Access is by port-forward: svc/victoria-metrics-k8s-stack-grafana 80.
           ingress:
             enabled: false
@@ -614,24 +652,44 @@ spec:
                     password:
                       name: grafana-metrics
                       key: password
-[[- if .NodeExporterAuth ]]
-        # node-exporter behind kube-rbac-proxy (README "The metrics' door";
-        # infrared-docs-internal docs/home-defense.md, step 5): node-exporter
-        # listens on each node's loopback, 8100, and the proxy on the node's
-        # 9100 over TLS with a certificate it makes, passing on only a request
-        # whose token the Kubernetes API says may get node-exporter's Service's
-        # subresource (a TokenReview and a SubjectAccessReview). node-exporter
-        # runs on the node's network, where no NetworkPolicy reaches, so this
-        # is its only fence. vmagent scrapes it over HTTPS with its own
-        # ServiceAccount token, as it scrapes the kubelets, and its Role above
-        # allows it. The list of endpoints replaces the chart's, so its drop of
-        # the pods' mount points is said again.
+          # The sidecars that load the dashboards and datasources, k8s-sidecar
+          # 2.18.0 by digest, ahead of the chart's 2.11.2: 0 critical and 10
+          # high with a fix, where 2.11.2 read 4 and 59. Since 2.15.0 a
+          # WATCH_CLIENT_TIMEOUT set in the environment is applied, and since
+          # 2.17.0 REQ_USERNAME and REQ_PASSWORD go to REQ_URL alone; the chart
+          # sets no timeout, and its reload calls keep their credentials.
+          sidecar:
+            image:
+              tag: 2.18.0
+              sha: 50fd64ea92f7b1091c221f5185db7566ef27e39e63277ff14cec5c1bed3b41c9
+        # node-exporter v1.13.1 by digest, ahead of the chart's v1.12.1: 0
+        # critical and 6 high with a fix, where v1.12.1 read 3 and 29. v1.13.0
+        # changed where node_cpu_frequency_hertz comes from and deprecated
+        # nvme_namespace_capacity_bytes; nothing here reads either.
         prometheus-node-exporter:
+          image:
+            tag: v1.13.1
+            digest: sha256:011e2d12c5bff759b90804bda642664775d7b4b127bf5148539bb82d3f590bb7
+[[- if .NodeExporterAuth ]]
+          # node-exporter behind kube-rbac-proxy (README "The metrics' door";
+          # infrared-docs-internal docs/home-defense.md, step 5): node-exporter
+          # listens on each node's loopback, 8100, and the proxy on the node's
+          # 9100 over TLS with a certificate it makes, passing on only a request
+          # whose token the Kubernetes API says may get node-exporter's Service's
+          # subresource (a TokenReview and a SubjectAccessReview). node-exporter
+          # runs on the node's network, where no NetworkPolicy reaches, so this
+          # is its only fence. vmagent scrapes it over HTTPS with its own
+          # ServiceAccount token, as it scrapes the kubelets, and its Role above
+          # allows it. The list of endpoints replaces the chart's, so its drop of
+          # the pods' mount points is said again.
           kubeRBACProxy:
             enabled: true
             image:
-              # quay.io/brancz/kube-rbac-proxy:v0.23.0, the chart's own version.
-              sha: a6075902738eaf1780390561ea998a53a056ef1d2b312bcbf0e2e81fec084b3c
+              # quay.io/brancz/kube-rbac-proxy:v0.23.1, by digest, ahead of the
+              # chart's own v0.23.0: 0 critical and 7 high with a fix, where
+              # v0.23.0 read 3 and 20.
+              tag: v0.23.1
+              sha: c280684dd23793fb2f287d1f4efc84b7800b3e01205d770b98694827bfe514cb
             containerSecurityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
@@ -5253,8 +5311,11 @@ spec:
                                   app.kubernetes.io/instance: victoria-metrics-k8s-stack
                       containers:
                         - name: vmbackup
-                          # VMSingle's own version (the chart's victoria-metrics v1.153.0).
-                          image: victoriametrics/vmbackup:v1.153.0@sha256:7508e0be1809a32ca8fe799ec448f2879784e48ad67a38c88562197bd2ccbb4a
+                          # VMSingle's own version (v1.158.0, set on vmsingle above), by
+                          # digest. Since v1.158.0 VMSingle takes /snapshot/create and
+                          # /snapshot/delete by POST alone, so busybox's wget posts an
+                          # empty body.
+                          image: victoriametrics/vmbackup:v1.158.0@sha256:eadc6c2810cada1c7ed53f2344d3ba3ed87dc62d21d735d7d5c5234056edd4c5
                           command: ["/bin/sh", "-c"]
                           args:
                             - |
@@ -5262,9 +5323,9 @@ spec:
                               base="gcs://[[ .Backup.Bucket ]]/[[ $prefix ]]/metrics"
                               vm="http://vmsingle-victoria-metrics-k8s-stack.monitoring.svc:8428"
                               day=$(date -u +%a | tr 'A-Z' 'a-z')
-                              snap=$(wget -qO- "$vm/snapshot/create" | sed -n 's/.*"snapshot":"\([^"]*\)".*/\1/p')
+                              snap=$(wget -qO- --post-data= "$vm/snapshot/create" | sed -n 's/.*"snapshot":"\([^"]*\)".*/\1/p')
                               if [ -z "$snap" ]; then echo "VMSingle made no snapshot"; exit 1; fi
-                              trap 'wget -qO- "$vm/snapshot/delete?snapshot=$snap" >/dev/null || true' EXIT
+                              trap 'wget -qO- --post-data= "$vm/snapshot/delete?snapshot=$snap" >/dev/null || true' EXIT
                               echo "snapshot $snap to $base/latest, then $base/$day"
                               /vmbackup-prod -storageDataPath=/victoria-metrics-data -snapshotName="$snap" -dst="$base/latest"
                               /vmbackup-prod -storageDataPath=/victoria-metrics-data -snapshotName="$snap" -origin="$base/latest" -dst="$base/$day"

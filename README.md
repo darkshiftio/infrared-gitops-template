@@ -405,8 +405,8 @@ pull secret, existing Secrets, build registry, and the install's settings in
 | 23 | `substrate-actors` (the same) | `components/substrate-actors` | the same |
 | 25 | `kpack` | `components/kpack` (vendored `release-0.18.0.yaml`) | v0.18.0 |
 | 26 | `builds` (only with `.BuildRegistry`) | `components/builds` | Paketo buildpacks and stack, and the buildpacks lifecycle 0.21.32, by digest |
-| 30 | `victoria-metrics-k8s-stack` | https://victoriametrics.github.io/helm-charts/; VMSingle keeps its data on a 10Gi claim of the default class, but on k3s with the stores on an `emptyDir` of up to 10Gi, each `.MetricsStorage` instead when it is set (see "Metrics with the stores" and "The metrics store's size"; on Google Cloud with a gcs backup bucket, copied there every night, see "The metrics' nightly copy") | 0.95.0 (operator v0.75.0) |
-| 30 | `telemetry` (with `.Telemetry.URL`, and the metrics stack left out) | `components/telemetry`: one vmagent that remote-writes to that URL (see "The telemetry plane") | vmagent v1.154.0, by digest |
+| 30 | `victoria-metrics-k8s-stack` | https://victoriametrics.github.io/helm-charts/; VMSingle keeps its data on a 10Gi claim of the default class, but on k3s with the stores on an `emptyDir` of up to 10Gi, each `.MetricsStorage` instead when it is set (see "Metrics with the stores" and "The metrics store's size"; on Google Cloud with a gcs backup bucket, copied there every night, see "The metrics' nightly copy") | 0.95.0, with the operator v0.75.2 by tag (the chart takes no digest), VictoriaMetrics v1.158.0 and Alertmanager v0.35.1 by tag (the operator reads their versions from it), and Grafana 13.4.0, k8s-sidecar 2.18.0, node-exporter v1.13.1 and kube-rbac-proxy v0.23.1 by digest, each ahead of the chart's own |
+| 30 | `telemetry` (with `.Telemetry.URL`, and the metrics stack left out) | `components/telemetry`: one vmagent that remote-writes to that URL (see "The telemetry plane") | vmagent v1.158.0, by digest |
 | 40 | `infrared` | `.InfraredChartRepo` `infrared`, values from this repo's `registry/clusters/<cluster>/values/infrared.yaml` | `.InfraredChartVersion` |
 | 41 | `code-index` (with the code index's pin and `.ImageRegistry`) | `components/code-index`: Infrared's code index, Zoekt and the code service | `<ImageRegistry>/infrared-codeindex`, the pin in `.Images` |
 | 100 | `argocd` | `components/argocd` (vendored `install.yaml`) | v3.5.8 |
@@ -1586,7 +1586,7 @@ claim. So on k3s with the stores VMSingle keeps its data on the pod's own disk
 instead, an `emptyDir` of up to 10Gi:
 
 - `storage.resources.requests.storage: "0"`: the VictoriaMetrics operator
-  (v0.75.0, from the chart) makes no claim for a request of no space. A `null`
+  (v0.75.2, over the chart's v0.75.0) makes no claim for a request of no space. A `null`
   would not do: an apply of the Application deletes a key set to null, and the
   chart's own 20Gi claim would come back.
 - `volumes: [{name: data, emptyDir: {sizeLimit: 10Gi}}]`: the operator mounts
@@ -1899,7 +1899,7 @@ stays in `Init:Error`, and the Build reports the failure to the org.
 Every install's VMSingle takes `extraArgs` against a runaway writer (ADR 0069
 T3): the home takes every install's series through the API's write path, and
 a Mac's stack or a broken exporter must not fill the store. VictoriaMetrics
-v1.153.0's own flags, which the VictoriaMetrics operator passes as
+v1.158.0's own flags, which the VictoriaMetrics operator passes as
 `-<key>=<value>`: `maxLabelsPerTimeseries` 40 (its default, said so that a
 change is a change here; a series with more is ignored and counted in
 `vm_rows_ignored_total{reason="too_many_labels"}`), `storage.maxHourlySeries`
