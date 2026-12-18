@@ -392,13 +392,13 @@ pull secret, existing Secrets, build registry, and the install's settings in
 | 12 | `external-dns-domain` (gateway, with `.DomainTokenKey`, without a tunnel or the private edge) | the same chart as `external-dns`, release `external-dns-domain` in the namespace `external-dns`, + `components/external-dns-domain` | 1.22.0 (v0.22.0) |
 | 13 | `edge` (gateway, with a name) | `components/edge`; with `.TunnelID` cloudflared too (see "Behind a Cloudflare Tunnel" and "Beside the nodes' own ports") | with a tunnel, `docker.io/cloudflare/cloudflared` 2026.10.5, by digest |
 | 15 | `infisical` | cloudsmith `infisical-standalone` + `components/infisical` | 1.11.0 |
-| 16 | `cloudnative-pg` (Stores only) | https://cloudnative-pg.github.io/charts `cloudnative-pg`, with a backup bucket and the WAL archive (`.PostgresArchive.Enabled`) also `plugin-barman-cloud` + `components/cloudnative-pg` | chart 0.29.1 (CloudNativePG 1.30.1), chart 0.8.1 (Barman Cloud plugin 0.15.1), by digest |
-| 17 | `postgres` (Stores only) | `components/postgres` | PostgreSQL 18.6, by digest |
-| 17 | `tenant-stores` (TenantStores only; on this cluster with Stores, and `tenant-stores-<cluster>` with `tenant-stores-<cluster>-cloudnative-pg` at 16 on each of ZoneEdges' clusters) | `components/tenant-stores` | PostgreSQL 18.6, by digest |
+| 16 | `cloudnative-pg` (Stores only) | https://cloudnative-pg.github.io/charts `cloudnative-pg`, with a backup bucket and the WAL archive (`.PostgresArchive.Enabled`) also `plugin-barman-cloud` + `components/cloudnative-pg` | chart 0.29.2 (CloudNativePG 1.30.3), chart 0.8.1 (Barman Cloud plugin 0.15.1), by digest |
+| 17 | `postgres` (Stores only) | `components/postgres` | PostgreSQL 18.7, by digest |
+| 17 | `tenant-stores` (TenantStores only; on this cluster with Stores, and `tenant-stores-<cluster>` with `tenant-stores-<cluster>-cloudnative-pg` at 16 on each of ZoneEdges' clusters) | `components/tenant-stores` | PostgreSQL 18.7, by digest |
 | 18 | `seaweedfs` (Stores only) | https://seaweedfs.github.io/seaweedfs/helm `seaweedfs` + `components/seaweedfs` | chart 4.48.0 (SeaweedFS 4.48, by digest) |
-| 18 | `stores-restore` (Stores and a backup bucket, while a restore is in progress) | `components/stores-restore`: the buckets' copy back, once the restore has brought Postgres's records back | rclone 1.75.1, by digest |
+| 18 | `stores-restore` (Stores and a backup bucket, while a restore is in progress) | `components/stores-restore`: the buckets' copy back, once the restore has brought Postgres's records back | rclone 1.76.1, by digest |
 | 19 | `stores-credentials` (Stores, with Registry or the backups' recipients) | `components/stores-credentials`: ClusterSecretStore `infrared-stores` | — |
-| 20 | `zot` (Stores and Registry) | https://zotregistry.dev/helm-charts `zot` + `components/zot` | chart 0.1.125 (Zot v2.1.21, by digest) |
+| 20 | `zot` (Stores and Registry) | https://zotregistry.dev/helm-charts `zot` + `components/zot` | chart 0.1.125 (Zot v2.1.24, by digest) |
 | 20 | `substrate-crds` (Stores, Registry and SubstrateCapable) | `components/substrate-crds`, vendored from Agent Substrate | v1.0.0 (`b34fbee`, see "Agent Substrate") |
 | 21 | `substrate-podcert` (the same) | `components/substrate-podcert` | the same, upstream's images by digest |
 | 22 | `substrate` (the same) | `components/substrate` | the same, upstream's images by digest |
@@ -890,7 +890,7 @@ every consumer that needs a bucket, both in the namespace `stores`.
 | Application | What |
 |---|---|
 | `cloudnative-pg` | The CloudNativePG operator and its CRDs, in `cnpg-system`. Its webhook CA is its own, so the webhook configurations' `caBundle` is ignored. |
-| `postgres` | `components/postgres`: the Cluster `postgres`, one instance (PostgreSQL 18.6 with the standard extensions, pgvector among them, by digest), and a `DatabaseRole` and a `Database` for each consumer: `seaweedfs`, SeaweedFS's filer metadata, and `substrate`, Agent Substrate's records before Substrate 1.0, ready before Substrate is installed; with Agent Substrate, also `substrate_v1`, its 1.0's, with two NOLOGIN roles and a login in each (see "Agent Substrate"). A PreSync hook makes each login role's Secret `postgres-<role>` (its underscores as dashes; `kubernetes.io/basic-auth`, label `cnpg.io/reload`) once and never replaces it; CloudNativePG sets the role's password from it, and the consumer reads the same Secret. |
+| `postgres` | `components/postgres`: the Cluster `postgres`, one instance (PostgreSQL 18.7 with the standard extensions, pgvector among them, by digest), and a `DatabaseRole` and a `Database` for each consumer: `seaweedfs`, SeaweedFS's filer metadata, and `substrate`, Agent Substrate's records before Substrate 1.0, ready before Substrate is installed; with Agent Substrate, also `substrate_v1`, its 1.0's, with two NOLOGIN roles and a login in each (see "Agent Substrate"). A PreSync hook makes each login role's Secret `postgres-<role>` (its underscores as dashes; `kubernetes.io/basic-auth`, label `cnpg.io/reload`) once and never replaces it; CloudNativePG sets the role's password from it, and the consumer reads the same Secret. |
 
 The Cluster has one volume of 20 GiB, for its data and its WAL together. On
 `.Cloud` `linode` its StorageClass is `linode-block-storage-retain`, the Retain
@@ -1027,7 +1027,7 @@ through the S3 API with a key. The other providers render as before.
 
 | What | How | Where | Kept |
 |---|---|---|---|
-| SeaweedFS's buckets `ate-snapshots` and `registry`, and with `.MediaStore` `media` | every hour at 17 past, CronJob `seaweedfs-backup`: rclone 1.75.1 makes `current/<bucket>/` match the bucket, and keeps what that run replaced or deleted under `archive/<run>/<bucket>/`; a mark `runs/<run>.json` says the run finished | `<Bucket>/<prefix>/seaweedfs/` | archives and marks for seven days, by the run's name |
+| SeaweedFS's buckets `ate-snapshots` and `registry`, and with `.MediaStore` `media` | every hour at 17 past, CronJob `seaweedfs-backup`: rclone 1.76.1 makes `current/<bucket>/` match the bucket, and keeps what that run replaced or deleted under `archive/<run>/<bucket>/`; a mark `runs/<run>.json` says the run finished | `<Bucket>/<prefix>/seaweedfs/` | archives and marks for seven days, by the run's name |
 | Postgres's WAL, with `.PostgresArchive.Enabled` | continuously: CloudNativePG's Barman Cloud plugin archives each segment as it is written (the Cluster's plugin, `isWALArchiver`) | `s3://<Bucket>/<prefix>/postgres/` | seven days of point-in-time recovery (`retentionPolicy: 7d` on the ObjectStore `backup`) |
 | Postgres's base backup, with `.PostgresArchive.Enabled` | every day at 03:00 UTC, and once at the first sync (ScheduledBackup `postgres-daily`, `method: plugin`) | the same | the same |
 
@@ -1095,7 +1095,7 @@ by a timer: Argo CD would make a deleted one again, and run it again.
 ### The registry
 
 With `.Registry` and `.Stores` the template runs the registry inside the
-cluster: Zot v2.1.21 (chart 0.1.125, by digest) in the namespace `registry`,
+cluster: Zot v2.1.24 (chart 0.1.125, by digest) in the namespace `registry`,
 every layer and manifest in SeaweedFS's bucket `registry`. Its Service
 `registry/zot` is a ClusterIP pinned to `.Registry`'s address, on its port, plain
 HTTP: each node mirrors that address to it (k3s's `registries.yaml`, written when
