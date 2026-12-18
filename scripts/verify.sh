@@ -1968,6 +1968,13 @@ for v in "${variants[@]}"; do
       && [ -z "$(sel "$f" "$v | .filer.extraEnvironmentVars.WEED_POSTGRES2_CONNECTION_MAX_OPEN // \"\"")" ] \
       && ok "$variant: the filers keep their metadata in the platform's Postgres, as seaweedfs" \
       || bad "$variant: the filers' store is not the platform's Postgres"
+    # The volume servers keep 1.5Gi between what Go holds (GOMEMLIMIT) and their
+    # limit. At a 3Gi limit they were OOMKilled three times after the caps
+    # (infrared-cp-google, 2026-11-29, 12-09, 12-15), each leaving volumes that
+    # load read-only.
+    [ "$(sel "$f" "$v | [.volume.resources.limits.memory, .volume.extraEnvironmentVars.GOMEMLIMIT] | join(\" \")")" = "4Gi 2560MiB" ] \
+      && ok "$variant: the volume servers' limit is 4Gi, 1.5Gi above their Go heap's 2560MiB" \
+      || bad "$variant: the volume servers' memory limit is not 4Gi over a GOMEMLIMIT of 2560MiB"
     # The buckets, and an S3 identity for each that reaches it alone, with keys
     # the PreSync hook makes and the gateway reads from the environment.
     ids="$(sel "$sw" 'select(.kind == "Secret" and .metadata.name == "seaweedfs-s3-identities") | .stringData.seaweedfs_s3_config')"
