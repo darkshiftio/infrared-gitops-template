@@ -5,13 +5,22 @@
 # it once, at bootstrap. From wave 100 on, the `argocd` Application points here
 # and Argo CD manages itself: change this directory, not the live cluster.
 #
-# Upstream is vendored by scripts/vendor-argocd.sh (Argo CD v3.5.8).
+# Upstream is vendored by scripts/vendor-argocd.sh (Argo CD v3.6.7).
+#
+# Redis, Argo CD's cache, by tag and digest: 8.10.5, the newest patch of the
+# 8.10 line Argo CD v3.6.7 names. Upstream's install.yaml names 8.10.1-alpine,
+# an older build of that line (1 critical and 36 high with a fix in its Alpine
+# packages, where 8.10.5-alpine reads 0 and 15). The vendored file stays
+# upstream's bytes; kustomize swaps the image as it builds.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: argocd
 resources:
   - namespace.yaml
   - install.yaml
+images:
+  - name: public.ecr.aws/docker/library/redis
+    newTag: 8.10.5-alpine@sha256:2a58d42216369bf49c5054fd0c6dd01586c1805f84af3ec93a3bcb88f8d119cd
 patches:
   - path: argocd-cm.yaml
   - path: argocd-cmd-params-cm.yaml

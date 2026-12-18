@@ -3655,7 +3655,7 @@ done
 # comparisons above show that any of the three alone, or any two, change
 # nothing, and all three only the argocd Application. Argo CD's repo server
 # appends an Application's patches to the kustomization's own
-# (util/kustomize/kustomize.go at v3.5.8), so argocd_build builds
+# (util/kustomize/kustomize.go at v3.6.7), so argocd_build builds
 # components/argocd the same way.
 # argocd_build <variant> <cluster> <out>: the variant's components/argocd, its
 # argocd Application's patches appended to the kustomization's patches, built.
@@ -3700,7 +3700,7 @@ if argocd_build oidc-argocd demo-oa "$work/oidc-argocd-built.yaml"; then
     && ok "oidc-argocd: argocd-cm's url is Argo CD's address, and its oidc.config signs people in at Infrared's issuer as the client argocd" \
     || bad "oidc-argocd: argocd-cm's url and oidc.config are $got, want $argocd_cm_want"
   # The oidc.config parses to the keys and types of Argo CD's OIDCConfig
-  # (util/settings/settings.go at v3.5.8).
+  # (util/settings/settings.go at v3.6.7).
   got="$(yq -r 'select(.kind == "ConfigMap" and .metadata.name == "argocd-cm") | .data["oidc.config"]' "$work/oidc-argocd-built.yaml" \
     | yq -o json -I0 . | jq -S -c .)"
   want="$(jq -S -c -n --arg issuer "https://$gw_host/api/v1/oidc" '{name: "Infrared", issuer: $issuer, clientID: "argocd",
