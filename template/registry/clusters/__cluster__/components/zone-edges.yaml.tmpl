@@ -26,7 +26,7 @@ spec:
   sources:
     - repoURL: docker.io/envoyproxy
       chart: gateway-crds-helm
-      targetRevision: v1.9.4
+      targetRevision: v1.9.5
       helm:
         releaseName: envoy-gateway-crds
         valuesObject:
@@ -37,7 +37,7 @@ spec:
               enabled: true
     - repoURL: docker.io/envoyproxy
       chart: gateway-helm
-      targetRevision: v1.9.4
+      targetRevision: v1.9.5
       helm:
         releaseName: envoy-gateway
         skipCrds: true
@@ -138,6 +138,10 @@ spec:
         releaseName: kube-state-metrics
         valuesObject:
           fullnameOverride: kube-state-metrics
+          # v2.21.0 by digest, as the management cluster's metrics stack runs it.
+          image:
+            tag: v2.21.0
+            sha: sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
           # The proxy reaches it at the port named http.
           service:
             port: 8080

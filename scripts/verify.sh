@@ -4381,18 +4381,20 @@ digest() { if command -v sha256sum >/dev/null; then sha256sum <"$1"; else shasum
 # Template v0.1.27's components/edge/tunnel.yaml for these variants, from the
 # same data: the tunnel alone with no custom hostnames (the hosted plane's
 # shape among them, with the edge's proof and with Infrared's name private),
-# and a gateway edge with no tunnel, custom hostnames on or off.
-for c in tunnel:ae96c887eaa0e6bd8823ddaddef68a01e507ad9b7f7bb568e3810213f85df1f6 \
-    tunnel-split:a2c79401108f0115a1eff83589ae3699183a84f075360de51efec46c031c9846 \
-    tunnel-proof:a2c79401108f0115a1eff83589ae3699183a84f075360de51efec46c031c9846 \
-    tunnel-private:f28cf98c6272d9bd904eb01c49c9b19900fb59faa000004f68c4cead2f5873ce \
+# and a gateway edge with no tunnel, custom hostnames on or off. Since
+# cloudflared 2026.12.2 the tunnel's four differ from v0.1.27's in the image's
+# pin and the comment above it alone, the two lines the bump changed.
+for c in tunnel:77dec3be1d706a2c8c399cc3b30642eb702297fb8d8a691efd3c798279dffef7 \
+    tunnel-split:aafd51ce23a9fe96f89741863a18320952acc8e59a6d740c60e1ef32399e4b8b \
+    tunnel-proof:aafd51ce23a9fe96f89741863a18320952acc8e59a6d740c60e1ef32399e4b8b \
+    tunnel-private:8055482bb7f59faf444b1ebeb9343848a8c9a4d5cc065249b777befa8ac43193 \
     gateway:527ba2975894f5a7a4980ef25d8811c46696fb5c703a5bc549cefd946598060c \
     gateway-nocloud:527ba2975894f5a7a4980ef25d8811c46696fb5c703a5bc549cefd946598060c \
     k3s:527ba2975894f5a7a4980ef25d8811c46696fb5c703a5bc549cefd946598060c; do
   v="${c%%:*}" was="${c#*:}"
   got="$(digest "$work/$v/components/edge/tunnel.yaml")"
   [ "$got" = "$was" ] \
-    && ok "$v: without hostnames, custom hostnames or a tunnel beside, cloudflared renders byte for byte as v0.1.27 did" \
+    && ok "$v: without hostnames, custom hostnames or a tunnel beside, cloudflared renders byte for byte as v0.1.27 did, its pin aside" \
     || bad "$v: components/edge/tunnel.yaml is no longer v0.1.27's (sha256 $got, was $was): scripts/compare-render.sh v0.1.27 with this variant's data shows how"
 done
 i=0
