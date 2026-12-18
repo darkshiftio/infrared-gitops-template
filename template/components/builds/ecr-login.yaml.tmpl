@@ -94,7 +94,7 @@ spec:
             - name: ecr-login
               # alpine/k8s ships kubectl, the AWS CLI (has ecr get-login-password),
               # jq and curl; nothing is installed at runtime.
-              image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+              image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
               command: ["/bin/sh", "/scripts/ecr-login.sh"]
               env:
                 - name: HOME
@@ -167,7 +167,7 @@ spec:
         - name: ecr-login
           # alpine/k8s ships kubectl, the AWS CLI (has ecr get-login-password),
           # jq and curl; nothing is installed at runtime.
-          image: docker.io/alpine/k8s:1.36.5@sha256:094adf64cdc4827377cdbe7ea5747472ce115f9fbc64a4e35970ec66777f9a00
+          image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
           command: ["/bin/sh", "/scripts/ecr-login.sh"]
           env:
             - name: HOME
