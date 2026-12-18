@@ -3,7 +3,7 @@
 # cloudnative-pg is left out: the Installation names it among its disabled
 # components (INFRARED_DISABLED_COMPONENTS), so this file holds no objects.
 [[- else if .Stores -]]
-# CloudNativePG 1.30.1 (chart 0.29.1), the operator behind the platform's one
+# CloudNativePG 1.30.3 (chart 0.29.2), the operator behind the platform's one
 # Postgres (the `postgres` Application, wave 17), with its CRDs. Wave 16.
 [[- if and .Backup.Bucket .PostgresArchive.Enabled ]]
 #
@@ -30,13 +30,17 @@ spec:
   sources:
     - repoURL: https://cloudnative-pg.github.io/charts
       chart: cloudnative-pg
-      targetRevision: 0.29.1
+      targetRevision: 0.29.2
       helm:
         releaseName: cloudnative-pg
         valuesObject:
           image:
-            # The operator, by digest; the chart's tag is its appVersion.
-            tag: "1.30.1@sha256:923c267ec29636db3bee20f993d0ec4973fa22998e1adad37da79e4d32b5bc07"
+            # The operator, by digest; the chart's tag is its appVersion,
+            # 1.30.2. 1.30.3 runs on the chart's CRDs and rules: its own CRDs
+            # differ from 1.30.2's only in dropping smartShutdownTimeout's
+            # default of 180, and the chart already grants the delete on
+            # leases that 1.30.2 began to need.
+            tag: "1.30.3@sha256:9f17767e19b273220953f92a5554da7ed6b4aef8c99eae64340c3f8215136357"
           resources:
             requests:
               cpu: 50m

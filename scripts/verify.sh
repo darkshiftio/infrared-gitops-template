@@ -1908,9 +1908,9 @@ for v in "${variants[@]}"; do
         && [ -z "$(sel "$f" '.metadata.finalizers[]?')" ] \
         && ok "$variant: $name Application (wave $wave, no finalizer: removing it leaves the data)" || bad "$variant: $name Application missing or wrong"
     done
-    [ "$(sel "$reg/components/cloudnative-pg.yaml" '.spec.sources[0].chart + " " + .spec.sources[0].targetRevision')" = "cloudnative-pg 0.29.1" ] \
-      && sel "$reg/components/cloudnative-pg.yaml" '.spec.sources[0].helm.valuesObject.image.tag' | grep -qE '^1\.30\.1@sha256:[0-9a-f]{64}$' \
-      && ok "$variant: CloudNativePG 1.30.1 (chart 0.29.1), by digest" || bad "$variant: CloudNativePG is not chart 0.29.1 with 1.30.1 by digest"
+    [ "$(sel "$reg/components/cloudnative-pg.yaml" '.spec.sources[0].chart + " " + .spec.sources[0].targetRevision')" = "cloudnative-pg 0.29.2" ] \
+      && sel "$reg/components/cloudnative-pg.yaml" '.spec.sources[0].helm.valuesObject.image.tag' | grep -qE '^1\.30\.3@sha256:[0-9a-f]{64}$' \
+      && ok "$variant: CloudNativePG 1.30.3 (chart 0.29.2), by digest" || bad "$variant: CloudNativePG is not chart 0.29.2 with 1.30.3 by digest"
     p="$work/$variant-built/postgres.yaml"
     c='select(.kind == "Cluster" and .metadata.name == "postgres")'
     class="$(sel "$p" "$c | .spec.storage.storageClass // \"\"")"
@@ -2062,7 +2062,7 @@ for v in "${variants[@]}"; do
         dst_words="written with the platform's backup keys"
       fi
       [ "$(sel "$sw" "$cj | .spec.schedule")" = "${mirror_schedule:-17 * * * *}" ] \
-        && sel "$sw" "$cj | $pod.containers[0].image" | grep -qE '^docker\.io/rclone/rclone:1\.75\.1@sha256:[0-9a-f]{64}$' \
+        && sel "$sw" "$cj | $pod.containers[0].image" | grep -qE '^docker\.io/rclone/rclone:1\.76\.1@sha256:[0-9a-f]{64}$' \
         && [ "$(env DESTINATION)" = "dst:$backup/${prefix:-$cluster}/seaweedfs" ] && [ "$(env BUCKETS)" = "${want_buckets% }" ] \
         && [ "$(env RCLONE_CONFIG_SRC_ACCESS_KEY_ID)" = seaweedfs-s3-backup ] && dst_ok \
         && grep -q -- '--backup-dir "$DESTINATION/archive/$run/$bucket"' <<<"$script" && grep -q "${mirror_days%d} \\* 24 \\* 3600" <<<"$script" \
@@ -2169,11 +2169,11 @@ for v in "${variants[@]}"; do
         = "https://zotregistry.dev/helm-charts 0.1.125 true" ] \
       && [ "$(sel "$f" '.spec.sources[0].path')" = components/zot ] \
       && [ "$(sel "$f" "$zv | .image.repository")" = ghcr.io/project-zot/zot ] \
-      && sel "$f" "$zv | .image.tag" | grep -qE '^v2\.1\.21@sha256:[0-9a-f]{64}$' \
+      && sel "$f" "$zv | .image.tag" | grep -qE '^v2\.1\.24@sha256:[0-9a-f]{64}$' \
       && [ "$(sel "$f" "$zv | (.replicaCount | tostring) + \" \" + .strategy.type")" = "1 Recreate" ] \
       && [ "$(sel "$f" "$zv | .service | .type + \" \" + .clusterIP + \":\" + (.port | tostring)")" = "ClusterIP $zot_addr" ] \
       && [ "$(sel "$f" '.spec.syncPolicy.managedNamespaceMetadata.labels["pod-security.kubernetes.io/enforce"]')" = restricted ] \
-      && ok "$variant: Zot v2.1.21 (chart 0.1.125) by digest, one replica replaced, its Service a ClusterIP at $zot_addr" \
+      && ok "$variant: Zot v2.1.24 (chart 0.1.125) by digest, one replica replaced, its Service a ClusterIP at $zot_addr" \
       || bad "$variant: Zot's chart, image, replicas or Service are wrong"
     # Its config and users are the operator's Secrets, mounted and never
     # rendered; its S3 keys come from the store; it runs as nobody's root.
@@ -2187,7 +2187,7 @@ for v in "${variants[@]}"; do
       && [ -z "$leaked" ] \
       && ok "$variant: Zot mounts the operator's zot-config and zot-auth, which nothing here renders, reads zot-s3, not as root" \
       || bad "$variant: Zot's config, users, keys or security context are wrong${leaked:+ (renders the Secrets $leaked)}"
-    # zot-base: the config the operator completes, Zot v2.1.21's keys, no key in it.
+    # zot-base: the config the operator completes, Zot v2.1.24's keys, no key in it.
     z="$work/$variant-built/zot.yaml"
     base="$(sel "$z" 'select(.kind == "ConfigMap" and .metadata.name == "zot-base") | .data["config.json"]')"
     # yq reads a key in ["..."], and a string after ==, as a glob: the rules are

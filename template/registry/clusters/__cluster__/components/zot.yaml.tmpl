@@ -7,7 +7,7 @@
 splits a string, so a range over its length finds the colon. */ -]]
 [[- $ip := .Registry ]][[ $port := "" ]]
 [[- range $i := len .Registry ]][[ if hasPrefix ":" (slice $.Registry $i) ]][[ $ip = slice $.Registry 0 $i ]][[ $port = trimPrefix ":" (slice $.Registry $i) ]][[ end ]][[ end -]]
-# Zot v2.1.21 (chart 0.1.125), the registry inside the cluster, in the
+# Zot v2.1.24 (chart 0.1.125), the registry inside the cluster, in the
 # namespace registry at [[ .Registry ]]: the Service zot, its ClusterIP pinned,
 [[- if .RegistryPulls ]]
 # plain HTTP. Every node mirrors that address to it, and the kubelet pulls with
@@ -65,7 +65,7 @@ spec:
         valuesObject:
           image:
             repository: ghcr.io/project-zot/zot
-            tag: "v2.1.21@sha256:6b69512c00dceaad05b1144e6079aac6aa7309d7fd200f9947ecb1de09cf48c8"
+            tag: "v2.1.24@sha256:d8e106547699efc16c0267d7ff29efd7b17d93ecfc8c3b4d76437c2a690d9030"
             pullPolicy: IfNotPresent
           replicaCount: [[ if .RegistryPaused ]]0[[ else ]]1[[ end ]]
           strategy:
