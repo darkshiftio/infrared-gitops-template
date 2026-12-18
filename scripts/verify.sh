@@ -1570,7 +1570,7 @@ for v in "${variants[@]}"; do
       && ok "$variant: Gateway edge serves *.$domain${ihost:+ and $ihost}, plain HTTP for any name, and ListenerSets from its own namespace" || bad "$variant: Gateway edge listeners are wrong"
     # external-dns's target (ADR 0090): the tunnel's, beside the nodes' own
     # ports with publish; on no other Gateway.
-    # Under both prefixes: external-dns v0.22.0 reads only the stable one by
+    # Under both prefixes: external-dns v0.24.0 reads only the stable one by
     # default, older releases only the alpha one.
     target="$(sel "$e" 'select(.kind == "Gateway") | .metadata.annotations["external-dns.alpha.kubernetes.io/target"] // ""')"
     stable="$(sel "$e" 'select(.kind == "Gateway") | .metadata.annotations["external-dns.kubernetes.io/target"] // ""')"
