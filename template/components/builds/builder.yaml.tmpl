@@ -92,6 +92,11 @@ imagePullSecrets:
 # =============================================================================
 # The buildpacks kpack may use, pinned by tag AND digest.
 # =============================================================================
+# nodejs 11.1.0, whose node-engine (9.0.0) and npm-install (2.4.1) are web-servers 5.0.0's: an app built
+# through the nodejs group that asks for Node 26 (infrared-runner's BP_NODE_VERSION 26.*) resolves to
+# 26.15.0, 0 critical and 22 high with a fix (the tar of the npm it bundles), where nodejs 10.18.0's
+# node-engine (8.12.4) gave 26.13.1, 0 and 32, beside npm-install 2.3.39. Its major version is
+# node-engine 9.0.0's, as web-servers': Node 26 the default for an app that names none, Node 18 gone.
 # web-servers 5.0.0 (2026-12-18), whose nginx buildpack (1.5.0) clears what kept the two docs sites not safe
 # since 2026-12-16 (its helper's Go advisories; workspace TODO 1058). Its major version is node-engine 9.0.0's,
 # which makes Node 26 the default for an app that names none and drops Node 18; the sites ask for >=20 and
@@ -119,7 +124,7 @@ metadata:
 spec:
   sources:
     - image: docker.io/paketobuildpacks/go:4.24.1@sha256:6b8ad5f4f1d4a9a8c93d4395c41e1a8765f1fec97d39c49f8631ceaceba63b92
-    - image: docker.io/paketobuildpacks/nodejs:10.18.0@sha256:55feb034bf6ee1b1f58a808d421c66af1b011c5e4a93b7e44316a4e030ef41b6
+    - image: docker.io/paketobuildpacks/nodejs:11.1.0@sha256:47058c8f06120d2e025ae62b753b3cf2208ba5de7e44caaa450648a15b26cb27
     - image: docker.io/paketobuildpacks/web-servers:5.0.0@sha256:2086ae0a0d2b616f6dd0a262d48902f9ea56c23d015e8573fb11c213150f2a93
 ---
 # =============================================================================
