@@ -70,7 +70,7 @@ DOOR="vmauth-$STACK"
 DOOR_URL="http://$DOOR.$MON.svc:8427"
 STORE="vmsingle-$STACK"
 GRAFANA="$STACK-grafana"
-IMAGE=docker.io/alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4
+IMAGE=docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
 BACK_DOORS="metrics-stores metrics-agents metrics-rules metrics-alerts metrics-exporters metrics-operator-webhook"
 
 k() { kubectl --context "$CTX" "$@"; }

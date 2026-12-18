@@ -183,8 +183,8 @@ spec:
             # The sidecar journal: the Kubernetes API, and no SeaweedFS
             # credential. The kubelet stops it once the container weed ends.
             - name: journal
-              # alpine/k8s 1.37.0: kubectl, jq and bash.
-              image: docker.io/alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4
+              # alpine/k8s 1.37.4: kubectl, jq and bash.
+              image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
               restartPolicy: Always
               command: ["/bin/bash", "/scripts/store-journal.sh"]
               env:
@@ -218,9 +218,9 @@ spec:
                   readOnly: true
           containers:
             - name: weed
-              # alpine/k8s 1.37.0, for jq, curl and bash; weed and grpcurl come
+              # alpine/k8s 1.37.4, for jq, curl and bash; weed and grpcurl come
               # from the init containers above.
-              image: docker.io/alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4
+              image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
               command: ["/bin/bash", "/scripts/store-paths.sh"]
               env:
                 - name: HOME

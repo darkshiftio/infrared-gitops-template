@@ -2322,7 +2322,7 @@ neither Infisical nor its bundled Postgres and Redis.
 
 - `infisical-secrets` (`ENCRYPTION_KEY`, `AUTH_SECRET`, `SITE_URL`) is created
   once by a PreSync hook Job in `components/infisical` (image
-  `alpine/k8s:1.37.0`, pinned by digest) if absent, and never overwritten. To
+  `alpine/k8s:1.37.4`, pinned by digest) if absent, and never overwritten. To
   bring your own, create the Secret before the first sync.
 - The bundled postgres and redis use the chart's **default passwords**
   (`root`, `mysecretpassword`). They are reachable only inside the cluster,
