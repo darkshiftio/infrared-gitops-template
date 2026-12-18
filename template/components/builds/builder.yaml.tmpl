@@ -92,6 +92,10 @@ imagePullSecrets:
 # =============================================================================
 # The buildpacks kpack may use, pinned by tag AND digest.
 # =============================================================================
+# web-servers 5.0.0 (2026-12-18), whose nginx buildpack (1.5.0) clears what kept the two docs sites not safe
+# since 2026-12-16 (its helper's Go advisories; workspace TODO 1058). Its major version is node-engine 9.0.0's,
+# which makes Node 26 the default for an app that names none and drops Node 18; the sites ask for >=20 and
+# infrared-ui for >=22, so each resolves to the newest offered, 26.15.0, as 26.13.1 before (node-engine 8.12.4).
 # go 4.24.1, the newest release on 2026-12-13, whose go-dist (2.12.1) offers Go 1.27.5, the fix for
 # six standard-library advisories (GO-2026-7037, -7038, -7039, -7049, -7051 and -7052; workspace
 # TODO 997). go-dist builds with the newest Go it offers at or above go.mod's go line; go 4.23.6's
@@ -116,7 +120,7 @@ spec:
   sources:
     - image: docker.io/paketobuildpacks/go:4.24.1@sha256:6b8ad5f4f1d4a9a8c93d4395c41e1a8765f1fec97d39c49f8631ceaceba63b92
     - image: docker.io/paketobuildpacks/nodejs:10.18.0@sha256:55feb034bf6ee1b1f58a808d421c66af1b011c5e4a93b7e44316a4e030ef41b6
-    - image: docker.io/paketobuildpacks/web-servers:4.17.0@sha256:714795cbb1fbf798fe1bb40f9afbb0a06c7b0007e3f402289185fb3e80464e39
+    - image: docker.io/paketobuildpacks/web-servers:5.0.0@sha256:2086ae0a0d2b616f6dd0a262d48902f9ea56c23d015e8573fb11c213150f2a93
 ---
 # =============================================================================
 # Ubuntu 24.04 (Noble): Paketo's current stack.
