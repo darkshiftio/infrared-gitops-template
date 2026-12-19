@@ -7,9 +7,11 @@
 #
 #   - valkey: every pod in infrared-cache takes a connection from
 #     infrared-api's pods alone (namespace [[ .InfraredNamespace ]],
-#     app.kubernetes.io/name infrared, app.kubernetes.io/component api), on
-#     6379 alone. No other pod of Infrared, no org's namespace and no zone
-#     reaches it, and the password does the rest.
+#     app.kubernetes.io/component api, app.kubernetes.io/part-of infrared:
+#     labels the chart gives the API's pods whatever its nameOverride names
+#     them, which app.kubernetes.io/name follows), on 6379 alone. No other pod
+#     of Infrared, no org's namespace and no zone reaches it, and the password
+#     does the rest.
 #   - valkey-egress: Valkey opens no connection of its own: no replica, no
 #     cluster bus, no name to resolve, so none is allowed, DNS included. The
 #     hook (prepare.yaml) is not Valkey's pod and still reaches the
@@ -41,8 +43,8 @@ spec:
               kubernetes.io/metadata.name: [[ .InfraredNamespace ]]
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: infrared
               app.kubernetes.io/component: api
+              app.kubernetes.io/part-of: infrared
       ports:
         - protocol: TCP
           port: 6379

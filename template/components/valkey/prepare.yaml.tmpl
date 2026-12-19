@@ -11,7 +11,8 @@
 # every Application syncs at once (README, "Order on a fresh cluster").
 #
 # To change the password, delete the Secret: the next sync makes a new one;
-# then restart Valkey and the API, which read it only at start.
+# then restart Valkey, which reads it only at start. The API reads its copy at
+# each connection and every five minutes after, so it needs no restart.
 # =============================================================================
 apiVersion: v1
 kind: ServiceAccount

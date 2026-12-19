@@ -2759,7 +2759,7 @@ for v in "${variants[@]}"; do
       && [ "$(line "$b" 'select(.kind == "NetworkPolicy" and .metadata.name == "valkey") | ((.spec.podSelector | length | tostring), .spec.policyTypes[], (.spec.ingress | length | tostring),
           (.spec.ingress[0].from[] | (.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]) + " " + (.podSelector.matchLabels | to_entries | map(.key + "=" + .value) | join(","))),
           (.spec.ingress[0].ports[] | .protocol + "/" + (.port | tostring)))')" \
-        = "0 Ingress 1 infrared app.kubernetes.io/component=api,app.kubernetes.io/name=infrared TCP/6379" ] \
+        = "0 Ingress 1 infrared app.kubernetes.io/component=api,app.kubernetes.io/part-of=infrared TCP/6379" ] \
       && [ "$(line "$b" 'select(.kind == "NetworkPolicy" and .metadata.name == "valkey-egress") | (.spec.podSelector.matchLabels["app.kubernetes.io/name"], .spec.policyTypes[], ((.spec.egress // []) | length | tostring))')" \
         = "valkey Egress 0" ] \
       && [ "$(sorted "$b" 'select(.kind == "NetworkPolicy") | .metadata.annotations["argocd.argoproj.io/sync-wave"]')" = "-1 -1" ] \
