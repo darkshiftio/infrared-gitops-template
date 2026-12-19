@@ -2074,3 +2074,127 @@ func TestZoneEdges(t *testing.T) {
 		}
 	}
 }
+
+// Valkey, Infrared's API's shared cache (infrared-docs-internal ADR 0122): the
+// operator hands Valkey by its Go name, absent is off. Off, no file of it holds
+// an object; on, its Application in the layer infrared at wave 41, in the
+// namespace infrared-cache under Pod Security restricted; Valkey with no
+// persistence, bounded, its password read from a mount and never on its
+// command line or in its environment; the fence that admits the API's pods
+// alone, on 6379, and lets Valkey out nowhere; and the password copied to the
+// API's namespace alone. Disabled leaves out the Application alone.
+func TestValkey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.json")
+	if err := os.WriteFile(path, []byte(`{"clusterName": "c1", "Valkey": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var loaded Data
+	if err := mergeDataFile(&loaded, path); err != nil || !loaded.Valkey {
+		t.Fatalf("loaded Valkey %t, %v", loaded.Valkey, err)
+	}
+	base := Data{ClusterName: "c1", ClusterFlavor: "k3s", GitopsRepoURL: "https://github.com/acme/gitops",
+		DefaultBranch: "main", InfraredChartRepo: "ghcr.io/darkshiftio/charts", InfraredChartVersion: "0.1.0",
+		InfraredNamespace: "infrared", TemplateVersion: "v0.1.0"}
+	const (
+		app   = "registry/clusters/c1/components/valkey.yaml"
+		comp  = "components/valkey/"
+		creds = comp + "credentials.yaml"
+	)
+	files := []string{app, comp + "kustomization.yaml", comp + "prepare.yaml", comp + "fence.yaml", comp + "valkey.yaml", creds}
+	render := func(change func(*Data)) map[string]string {
+		t.Helper()
+		d := base
+		change(&d)
+		out := filepath.Join(t.TempDir(), "out")
+		if _, err := Render(filepath.Join("..", "..", "template"), out, d); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, f := range files {
+			b, err := os.ReadFile(filepath.Join(out, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got[f] = string(b)
+		}
+		return got
+	}
+	objects := func(s string) bool {
+		for l := range strings.SplitSeq(s, "\n") {
+			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+				return true
+			}
+		}
+		return false
+	}
+
+	off := render(func(*Data) {})
+	for _, f := range files {
+		if objects(off[f]) {
+			t.Errorf("with Valkey off %s holds an object", f)
+		}
+	}
+
+	on := render(func(d *Data) { d.Valkey = true })
+	for _, f := range files {
+		if !objects(on[f]) {
+			t.Errorf("with Valkey on %s holds no object", f)
+		}
+	}
+	for _, want := range []string{"  name: valkey\n", "infrared.darkshift.io/layer: infrared\n", `argocd.argoproj.io/sync-wave: "41"`,
+		"project: platform\n", "path: components/valkey\n", "namespace: infrared-cache\n",
+		"pod-security.kubernetes.io/enforce: restricted\n", "- resources-finalizer.argocd.argoproj.io\n", "- CreateNamespace=true\n"} {
+		if !strings.Contains(on[app], want) {
+			t.Errorf("the valkey Application lacks %q", want)
+		}
+	}
+	valkey := on[comp+"valkey.yaml"]
+	for _, want := range []string{
+		"image: docker.io/valkey/valkey:9.2.2-alpine@sha256:", "type: Recreate\n", "replicas: 1\n",
+		"--save '' \\\n", "--appendonly no \\\n", "--maxmemory 256mb \\\n", "--maxmemory-policy allkeys-lru\n",
+		"printf 'requirepass %s\\n' \"$password\" >/run/valkey/auth.conf\n", "exec valkey-server /run/valkey/auth.conf \\\n",
+		"secretName: valkey-auth\n", "medium: Memory\n", "readOnlyRootFilesystem: true\n", "runAsNonRoot: true\n",
+		"automountServiceAccountToken: false\n", "name: valkey\n      port: 6379\n",
+	} {
+		if !strings.Contains(valkey, want) {
+			t.Errorf("Valkey lacks %q", want)
+		}
+	}
+	// The password from a mount alone: never an argument, never the environment.
+	for _, refused := range []string{"--requirepass", "secretKeyRef", "env:"} {
+		if strings.Contains(valkey, refused) {
+			t.Errorf("Valkey's password reaches it through %q", refused)
+		}
+	}
+	// Nothing on a disk: no volume at Valkey's working directory.
+	if strings.Contains(valkey, "mountPath: /data") {
+		t.Error("Valkey has a volume to persist to")
+	}
+	fence := on[comp+"fence.yaml"]
+	if strings.Count(fence, "port: 6379\n") != 1 || !strings.Contains(fence, "kubernetes.io/metadata.name: infrared\n") ||
+		!strings.Contains(fence, "app.kubernetes.io/component: api\n") || strings.Count(fence, "kind: NetworkPolicy\n") != 2 ||
+		strings.Contains(fence, "\n  egress:") {
+		t.Errorf("the fence: %s", fence)
+	}
+	prepare := on[comp+"prepare.yaml"]
+	if !strings.Contains(prepare, "argocd.argoproj.io/hook: PreSync\n") || !strings.Contains(prepare, `resourceNames: ["valkey-auth"]`) ||
+		!strings.Contains(prepare, "external-secrets/external-secrets-webhook") {
+		t.Errorf("the hook: %s", prepare)
+	}
+	if !strings.Contains(on[creds], "name: infrared-valkey\n") || !strings.Contains(on[creds], "property: password\n") {
+		t.Errorf("the copy: %s", on[creds])
+	}
+
+	// The copy lands in Infrared's own namespace alone, whatever it is.
+	other := render(func(d *Data) { d.Valkey, d.InfraredNamespace = true, "ir" })
+	if !strings.Contains(other[creds], "        - ir\n") || !strings.Contains(other[creds], "  name: infrared-valkey\n  namespace: ir\n") ||
+		!strings.Contains(other[comp+"fence.yaml"], "kubernetes.io/metadata.name: ir\n") {
+		t.Errorf("in the namespace ir: %s", other[creds])
+	}
+
+	// Disabled: the Application alone is left out.
+	disabled := render(func(d *Data) { d.Valkey, d.Disabled = true, []string{"valkey"} })
+	if objects(disabled[app]) || !objects(disabled[comp+"valkey.yaml"]) {
+		t.Error("with valkey disabled: want no Application, and the component still rendered")
+	}
+}

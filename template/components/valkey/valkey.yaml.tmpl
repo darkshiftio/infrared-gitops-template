@@ -1,0 +1,178 @@
+[[- if .Valkey -]]
+# =============================================================================
+# Valkey 9.2.2: Infrared's API's shared cache (infrared-docs-internal ADR 0122).
+# =============================================================================
+# Valkey is the Linux Foundation's fork of Redis under the BSD 3-Clause
+# licence, and speaks the Redis protocol. infrared-api keeps what it has
+# worked out here, so every replica of it reads the same entries and a change
+# that busts one reaches them all: at valkey.infrared-cache.svc:6379, with the
+# password of the Secret valkey-auth, which the store infrared-cache copies to
+# [[ .InfraredNamespace ]]/infrared-valkey (credentials.yaml).
+#
+# A cache and nothing more: the CRDs stay the store of record, and an entry
+# lost is worked out again.
+#   - No persistence: no snapshot (--save ''), no append-only file
+#     (--appendonly no), and its working directory, /data, on the read-only
+#     root, so a SAVE asked for fails rather than fill a disk. A restart
+#     starts empty.
+#   - Bounded: at most 256 MB of keys (--maxmemory), the least recently used
+#     evicted first among all of them (--maxmemory-policy allkeys-lru), so a
+#     full cache makes room for a write by evicting. The container's limit,
+#     384Mi, leaves Valkey's own overhead room above that.
+#   - A password: the container writes requirepass into a file in memory
+#     that only its user reads, from the Secret mounted read-only, and passes
+#     the file to valkey-server: the password is never on the command line,
+#     in the environment or on a disk. Nothing prints it.
+#
+# One replica, replaced and never rolled (strategy Recreate): two pods side by
+# side would be two caches, and a bust written to one would miss the other.
+# No disruption budget: one replica cannot move while one protects it, and a
+# node drain costs the API its cache for the seconds Valkey takes to start
+# again, while it works out what it needs.
+# =============================================================================
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: valkey
+  namespace: infrared-cache
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/part-of: infrared
+# It reads nothing from the Kubernetes API.
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valkey
+  namespace: infrared-cache
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/part-of: infrared
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: valkey
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: valkey
+        app.kubernetes.io/part-of: infrared
+    spec:
+      serviceAccountName: valkey
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 10
+      # The image's own user, valkey (999, group 1000).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: valkey
+          # Valkey 9.2.2 on Alpine, by digest.
+          image: docker.io/valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              # The password, from the Secret valkey-auth, into a config file in
+              # memory that only this user reads. Nothing prints it.
+              umask 077
+              password="$(cat /etc/valkey/auth/password)"
+              case "$password" in
+                "" | *[!A-Za-z0-9]*)
+                  echo "the Secret valkey-auth holds no password of letters and digits alone; not starting" >&2
+                  exit 1
+                  ;;
+              esac
+              printf 'requirepass %s\n' "$password" >/run/valkey/auth.conf
+              unset password
+              # A cache and nothing more: no snapshot, no append-only file, at
+              # most 256 MB of keys, the least recently used evicted first.
+              exec valkey-server /run/valkey/auth.conf \
+                --port 6379 \
+                --save '' \
+                --appendonly no \
+                --maxmemory 256mb \
+                --maxmemory-policy allkeys-lru
+          ports:
+            - name: valkey
+              containerPort: 6379
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: valkey
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            tcpSocket:
+              port: valkey
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            tcpSocket:
+              port: valkey
+            periodSeconds: 5
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 320Mi
+            limits:
+              memory: 384Mi
+          volumeMounts:
+            - name: run
+              mountPath: /run/valkey
+            - name: auth
+              mountPath: /etc/valkey/auth
+              readOnly: true
+      volumes:
+        # The config file with the password: in memory, never on a disk.
+        - name: run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: auth
+          secret:
+            secretName: valkey-auth
+            defaultMode: 0400
+            items:
+              - key: password
+                path: password
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+  namespace: infrared-cache
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/part-of: infrared
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: valkey
+  ports:
+    - name: valkey
+      port: 6379
+      targetPort: valkey
+      protocol: TCP
+[[- else -]]
+# Valkey, the API's shared cache, runs only when the install turns it on (the
+# Infrared chart's cache.valkey.enabled): not here, so this file holds no
+# objects.
+[[- end ]]

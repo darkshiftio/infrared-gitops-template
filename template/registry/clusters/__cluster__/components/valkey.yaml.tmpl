@@ -1,0 +1,59 @@
+[[- $on := true ]][[ range .Disabled ]][[ if eq . "valkey" ]][[ $on = false ]][[ end ]][[ end ]]
+[[- if not .Valkey -]]
+# Valkey, Infrared's API's shared cache, runs only when the install turns it
+# on: the Infrared chart's cache.valkey.enabled, which the operator hands the
+# template as INFRARED_CACHE_VALKEY (infrared-docs-internal ADR 0122). Not
+# here, so this file holds no objects.
+[[- else if not $on -]]
+# valkey is left out: the Installation names it among its disabled components
+# (INFRARED_DISABLED_COMPONENTS), so this file holds no objects.
+[[- else -]]
+# Valkey, Infrared's API's shared cache (components/valkey; infrared-docs-internal
+# ADR 0122), in the namespace infrared-cache: one replica with no persistence,
+# bounded by maxmemory and evicting the least recently used key, behind a
+# password, at valkey.infrared-cache.svc:6379, which only infrared-api's pods
+# reach. The install turned it on with the Infrared chart's
+# cache.valkey.enabled (INFRARED_CACHE_VALKEY). Wave 41, beside the code
+# index, right after Infrared itself (40), in its layer.
+#
+# It is a cache and nothing more: the CRDs stay the store of record, so
+# removing this Application removes the cache and loses nothing. The password
+# Secret valkey-auth, made by its PreSync hook, is not Argo CD's and stays.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: valkey
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+    infrared.darkshift.io/layer: infrared
+  annotations:
+    argocd.argoproj.io/sync-wave: "41"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: [[ .GitopsRepoURL ]]
+    targetRevision: [[ .DefaultBranch ]]
+    path: components/valkey
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: infrared-cache
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+[[- end ]]

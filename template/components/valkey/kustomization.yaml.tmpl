@@ -1,0 +1,19 @@
+[[- if .Valkey -]]
+# Valkey, Infrared's API's shared cache (the `valkey` Application, wave 41;
+# infrared-docs-internal ADR 0122), in the namespace infrared-cache: the hook
+# that makes its password once and waits for External Secrets (prepare.yaml),
+# the fence that admits infrared-api's pods alone (fence.yaml), Valkey itself
+# (valkey.yaml), and the store that copies its password to the API
+# (credentials.yaml). Every object names its own namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - prepare.yaml
+  - fence.yaml
+  - valkey.yaml
+  - credentials.yaml
+[[- else -]]
+# Valkey, the API's shared cache, runs only when the install turns it on (the
+# Infrared chart's cache.valkey.enabled, INFRARED_CACHE_VALKEY), so this
+# component holds no objects and no Application points at it.
+[[- end ]]
