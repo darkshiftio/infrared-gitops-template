@@ -113,6 +113,10 @@ imagePullSecrets:
 # 26.13.1; web-servers 4.16.3, whose nginx buildpack (1.3.8)
 # serves nginx 1.31.9 by default, the fix for nginx2root (CVE-2026-123007, -123633, -123634,
 # -121810 and -113425). Digests from `crane digest docker.io/paketobuildpacks/<bp>:<v>`.
+# python 2.73.0, ruby 3.7.1, java 25.0.0 and dotnet-core 6.0.0, the newest releases on 2026-12-20, added that
+# day so a Product in any of those languages builds (infrared-operator #213): python's cpython (1.20.1) offers
+# CPython 3.10 to 3.15 on noble, 3.14.11 among them. Their groups come after nodejs and before procfile alone,
+# so a repo that built before detects the same group as before.
 # To bump: change tag and digest together, in one pull request.
 # =============================================================================
 apiVersion: kpack.io/v1alpha2
@@ -126,6 +130,10 @@ spec:
     - image: docker.io/paketobuildpacks/go:4.24.1@sha256:6b8ad5f4f1d4a9a8c93d4395c41e1a8765f1fec97d39c49f8631ceaceba63b92
     - image: docker.io/paketobuildpacks/nodejs:11.1.0@sha256:47058c8f06120d2e025ae62b753b3cf2208ba5de7e44caaa450648a15b26cb27
     - image: docker.io/paketobuildpacks/web-servers:5.0.0@sha256:2086ae0a0d2b616f6dd0a262d48902f9ea56c23d015e8573fb11c213150f2a93
+    - image: docker.io/paketobuildpacks/python:2.73.0@sha256:ea24d498f2abd4e53526d5f90fec2becb90323aa0633dcb84db83de736b92b5d
+    - image: docker.io/paketobuildpacks/ruby:3.7.1@sha256:9054ab0c637f249bd4859a91f0fb43310fb8f4fdf39aa9913315a5105887122a
+    - image: docker.io/paketobuildpacks/java:25.0.0@sha256:221195cff00201b0e54568b6e3aea2ce66d95e977e547496e8b72540e8693fb9
+    - image: docker.io/paketobuildpacks/dotnet-core:6.0.0@sha256:60e811356c0baf4e039665f82be259c922d11a52514c670493240fd34784186c
 ---
 # =============================================================================
 # Ubuntu 24.04 (Noble): Paketo's current stack.
@@ -284,6 +292,14 @@ spec:
         - id: paketo-buildpacks/web-servers
     - group:
         - id: paketo-buildpacks/nodejs
+    - group:
+        - id: paketo-buildpacks/python
+    - group:
+        - id: paketo-buildpacks/ruby
+    - group:
+        - id: paketo-buildpacks/java
+    - group:
+        - id: paketo-buildpacks/dotnet-core
     - group:
         - id: paketo-buildpacks/procfile
 [[- else -]]
