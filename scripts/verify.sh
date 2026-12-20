@@ -206,6 +206,23 @@
 #     copy too; the infrared Application carrying codeIndex and
 #     platformTokens.existingSecret; and without both, no object of it, and the
 #     pin alone changes nothing
+#   - Valkey, Infrared's API's shared cache (Valkey, as INFRARED_CACHE_VALKEY;
+#     infrared-docs-internal ADR 0122), rendered off and on: its Application
+#     (wave 41, layer infrared, namespace infrared-cache under Pod Security
+#     restricted, the resources finalizer); one replica replaced not rolled,
+#     Valkey 9.2.2 on Alpine by digest, not root on a read-only filesystem
+#     with every capability dropped and no ServiceAccount token, no volume at
+#     its working directory, --save '' and --appendonly no, --maxmemory 256mb
+#     and allkeys-lru, requests and a memory limit above maxmemory; its
+#     password read from the Secret valkey-auth's mount, never an argument or
+#     the environment, and made once by a PreSync hook that waits for
+#     External Secrets' webhook; the Service valkey on 6379; a fence that
+#     admits infrared-api's pods alone on 6379 and lets Valkey out nowhere;
+#     the store infrared-cache reading valkey-auth alone, for the Infrared
+#     namespace alone, and the copy infrared-valkey there, after it; the
+#     infrared Application never carrying it; alone, it changes Valkey's
+#     files and the repo's README and nothing else; left out by Disabled,
+#     its Application alone; and off, no object of it
 #   - metrics: on k3s with the stores VMSingle's data on an emptyDir of 10Gi
 #     and no claim (a request of no space), except on Google Cloud; otherwise
 #     its 10Gi claim as before; and nothing else in the stack asks for a claim
@@ -572,6 +589,10 @@ ci_images="{\"code-index\":{\"tag\":\"$ci_tag\",\"digest\":\"$ci_digest\"}}"
 yq -p json -o json '.Images["code-index"] = {"tag": "'"$ci_tag"'", "digest": "'"$ci_digest"'"}' "$work/substrate.json" >"$work/code-index.json"
 yq -p json -o json '.Images["code-index"] = {"tag": "'"$ci_tag"'", "digest": "'"$ci_digest"'"} | .imagePullSecret = ""' \
   "$work/gateway.json" >"$work/code-index-plain.json"
+# Valkey, Infrared's API's shared cache (ADR 0122): the gateway's Data with
+# Valkey, as the operator hands it by its Go name; and below, on a plain k3s
+# cluster by the flag alone.
+yq -p json -o json '. + {"Valkey": true}' "$work/gateway.json" >"$work/valkey.json"
 # The telemetry variants (ADR 0044): the stores' Data with a telemetry URL and
 # platform, once with the metrics stack left out (a Mac's stack, which pushes
 # its numbers to hosted's store) and once with the stack on, where nothing of
@@ -689,6 +710,8 @@ variants=(
   "oidc-argocd demo-oa k3s - -data $work/oidc-argocd.json"
   "code-index-pull demo-cq k3s - -image-registry ghcr.io/demo-org -pull-secret ghcr-pull -images $ci_images"
   "code-index-nopull demo-cy k3s - -image-registry ghcr.io/demo-org -images $ci_images"
+  "valkey demo-vk k3s - -data $work/valkey.json"
+  "valkey-plain demo-vp k3s - -valkey"
 )
 for v in "${variants[@]}"; do
   read -r variant cluster flavor registry extra <<<"$v"
@@ -1118,6 +1141,14 @@ for v in "${variants[@]}"; do
   code_index=false ci_pull=false
   if [ -n "$image_registry" ] && { [ -n "$pin_tag" ] || [ -n "$pin_digest" ]; }; then code_index=true; fi
   [ "$code_index" = true ] && [ -n "$pull_secret" ] && ci_pull=true
+  # Valkey, Infrared's API's shared cache (ADR 0122): on with Valkey, by flag
+  # or in the -data file.
+  valkey=false
+  if [ -n "$data_file" ]; then
+    [ "$(jq -r '.Valkey // false' "$data_file")" = true ] && valkey=true
+  elif grep -qE '(^| )-valkey( |$)' <<<"${extra:-}"; then
+    valkey=true
+  fi
   # The chart's repository, where Substrate's images come from, and the
   # registry token, by flag or in the -data file.
   chart_repo="$(sed -n -E 's/.*-chart-repo ([^ ]+).*/\1/p' <<<"${extra:-}")"
@@ -2691,6 +2722,72 @@ for v in "${variants[@]}"; do
     [ -z "$left" ] && ok "$variant: the code index is off, no objects of it" || bad "$variant: code-index objects rendered without its image and registry: $left"
   fi
 
+  # Valkey, Infrared's API's shared cache (ADR 0122): all of it with Valkey,
+  # none of it without.
+  vk_files="$(printf '%s\n' "$reg/components/valkey.yaml"; find "$out/components/valkey" -name '*.yaml')"
+  if [ "$valkey" = true ]; then
+    a="$reg/components/valkey.yaml" b="$work/$variant-built/valkey.yaml"
+    d='select(.kind == "Deployment" and .metadata.name == "valkey")'
+    [ "$(sel "$a" '[.metadata.name, .metadata.annotations["argocd.argoproj.io/sync-wave"], .metadata.labels["infrared.darkshift.io/layer"],
+          .spec.project, .spec.source.path, .spec.destination.namespace,
+          .spec.syncPolicy.managedNamespaceMetadata.labels["pod-security.kubernetes.io/enforce"], .metadata.finalizers[0]] | join(" ")')" \
+        = "valkey 41 infrared platform components/valkey infrared-cache restricted resources-finalizer.argocd.argoproj.io" ] \
+      && yq -N -e '.spec.syncPolicy.syncOptions[] | select(. == "CreateNamespace=true")' "$a" >/dev/null \
+      && ok "$variant: valkey Application (wave 41, layer infrared, namespace infrared-cache, Pod Security restricted, its resources removed with it)" \
+      || bad "$variant: the valkey Application is wrong"
+    # One replica, by digest, not root, read-only, nothing on a disk, bounded,
+    # and its password from the Secret's mount alone: never an argument or the
+    # environment.
+    vk_script="$(sel "$b" "$d | .spec.template.spec.containers[0].command[2]")"
+    [ "$(line "$b" "$d | (.spec.replicas, .spec.strategy.type, (.spec.template.spec.containers[].name))")" = "1 Recreate valkey" ] \
+      && [[ "$(sel "$b" "$d | .spec.template.spec.containers[0].image")" =~ ^docker\.io/valkey/valkey:9\.2\.2-alpine@sha256:[0-9a-f]{64}$ ]] \
+      && [ "$(line "$b" "$d | .spec.template.spec | (.securityContext.runAsNonRoot, .securityContext.runAsUser, .securityContext.seccompProfile.type, .automountServiceAccountToken, .enableServiceLinks)")" \
+        = "true 999 RuntimeDefault false false" ] \
+      && [ "$(line "$b" "$d | .spec.template.spec.containers[0] | (.securityContext.readOnlyRootFilesystem, .securityContext.allowPrivilegeEscalation, (.securityContext.capabilities.drop | join(\",\")), .resources.requests.cpu, .resources.requests.memory, .resources.limits.memory)")" \
+        = "true false ALL 50m 320Mi 384Mi" ] \
+      && [ "$(line "$b" "$d | .spec.template.spec.containers[0].volumeMounts[] | .mountPath + \":\" + ((.readOnly // false) | tostring)")" = "/run/valkey:false /etc/valkey/auth:true" ] \
+      && [ "$(line "$b" "$d | .spec.template.spec.volumes[] | .name + \":\" + (.emptyDir.medium // .secret.secretName)")" = "run:Memory auth:valkey-auth" ] \
+      && [ -z "$(sel "$b" "$d | .spec.template.spec.containers[0] | ((.env // []), (.envFrom // []), (.args // [])) | .[]")" ] \
+      && grep -qxF "exec valkey-server /run/valkey/auth.conf \\" <<<"$vk_script" \
+      && grep -qxF "  --save '' \\" <<<"$vk_script" && grep -qxF "  --appendonly no \\" <<<"$vk_script" \
+      && grep -qxF "  --maxmemory 256mb \\" <<<"$vk_script" && grep -qxF '  --maxmemory-policy allkeys-lru' <<<"$vk_script" \
+      && ! grep -q -- '--requirepass' <<<"$vk_script" \
+      && ok "$variant: Valkey 9.2.2 by digest, one replica replaced not rolled, not root on a read-only filesystem, no snapshot and no append-only file, 256 MB of keys evicted least recently used first, its password from a mount alone" \
+      || bad "$variant: Valkey's Deployment is wrong"
+    [ "$(line "$b" 'select(.kind == "Service" and .metadata.name == "valkey") | (.metadata.namespace, .spec.type, (.spec.ports[] | (.port | tostring) + ">" + .targetPort), .spec.selector["app.kubernetes.io/name"])')" \
+        = "infrared-cache ClusterIP 6379>valkey valkey" ] \
+      && [ "$(line "$b" 'select(.kind == "NetworkPolicy" and .metadata.name == "valkey") | ((.spec.podSelector | length | tostring), .spec.policyTypes[], (.spec.ingress | length | tostring),
+          (.spec.ingress[0].from[] | (.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]) + " " + (.podSelector.matchLabels | to_entries | map(.key + "=" + .value) | join(","))),
+          (.spec.ingress[0].ports[] | .protocol + "/" + (.port | tostring)))')" \
+        = "0 Ingress 1 infrared app.kubernetes.io/component=api,app.kubernetes.io/part-of=infrared TCP/6379" ] \
+      && [ "$(line "$b" 'select(.kind == "NetworkPolicy" and .metadata.name == "valkey-egress") | (.spec.podSelector.matchLabels["app.kubernetes.io/name"], .spec.policyTypes[], ((.spec.egress // []) | length | tostring))')" \
+        = "valkey Egress 0" ] \
+      && [ "$(sorted "$b" 'select(.kind == "NetworkPolicy") | .metadata.annotations["argocd.argoproj.io/sync-wave"]')" = "-1 -1" ] \
+      && ok "$variant: Service valkey on 6379, which only infrared-api's pods reach, and Valkey's pod reaches nothing, both fenced before it starts" \
+      || bad "$variant: Valkey's Service or its fence is wrong"
+    # Its password: made once by a PreSync hook that waits for External
+    # Secrets' webhook, read by the store infrared-cache alone, and copied for
+    # the Infrared namespace alone, after the store.
+    vk_env() { sel "$b" "select(.kind == \"Job\" and .metadata.name == \"valkey-prepare\") | .spec.template.spec.containers[0].env[] | select(.name == \"$1\") | .value"; }
+    [ "$(sel "$b" 'select(.kind == "Job" and .metadata.name == "valkey-prepare") | .metadata.annotations["argocd.argoproj.io/hook"] + " " + .metadata.namespace')" = "PreSync infrared-cache" ] \
+      && [ "$(vk_env SECRET)" = valkey-auth ] && [ "$(vk_env WAIT_SERVICES)" = external-secrets/external-secrets-webhook ] \
+      && [ "$(line "$b" 'select(.kind == "Role" and .metadata.name == "valkey-prepare") | .rules[] | ((.resourceNames // ["any"]) | join(",")) + ":" + (.verbs | join(","))')" = "valkey-auth:get any:create" ] \
+      && [ "$(line "$b" 'select(.kind == "Role" and .metadata.name == "valkey-credentials-reader") | .rules[] | (.resourceNames | join(",")) + ":" + (.verbs | join(","))')" = "valkey-auth:get" ] \
+      && [ "$(line "$b" 'select(.kind == "ClusterSecretStore") | (.metadata.name, .metadata.annotations["argocd.argoproj.io/sync-wave"], .spec.conditions[].namespaces[], .spec.provider.kubernetes.remoteNamespace, .spec.provider.kubernetes.auth.serviceAccount.name)')" \
+        = "infrared-cache 1 infrared infrared-cache valkey-credentials-reader" ] \
+      && [ "$(line "$b" 'select(.kind == "ExternalSecret") | (.metadata.name, .metadata.namespace, .metadata.annotations["argocd.argoproj.io/sync-wave"], .spec.secretStoreRef.kind + "/" + .spec.secretStoreRef.name, .spec.target.name, .spec.target.creationPolicy, (.spec.data[] | .secretKey + "<" + .remoteRef.key + "/" + .remoteRef.property))')" \
+        = "infrared-valkey infrared 2 ClusterSecretStore/infrared-cache infrared-valkey Owner password<valkey-auth/password" ] \
+      && [ "$(sel "$b" "$d | .spec.template.spec.volumes[] | select(.name == \"auth\") | .secret.secretName")" = "$(vk_env SECRET)" ] \
+      && ok "$variant: Valkey's password made once in valkey-auth by a PreSync hook that waits for External Secrets' webhook, and copied through infrared-cache to infrared/infrared-valkey alone" \
+      || bad "$variant: Valkey's password is not made, read or copied as it should be"
+    [ -z "$(sel "$reg/components/infrared.yaml" '.spec.sources[0].helm.valuesObject.cache // ""')" ] \
+      && ok "$variant: the infrared Application does not carry cache.valkey: the install's values file turns it on and off" \
+      || bad "$variant: the infrared Application carries the chart's cache values"
+  else
+    left="$(for f in $vk_files; do holds_objects "$f" && echo "$f"; done || true)"
+    [ -z "$left" ] && ok "$variant: Valkey is off, no objects of it" || bad "$variant: Valkey objects rendered without Valkey: $left"
+  fi
+
   # Each Linode volume is a service on a limited Linode account: only the
   # Postgres Cluster and, with Forge gitea, Gitea's volume (through the infrared
   # Application's values) name Linode's volume class, so each makes one volume.
@@ -2856,6 +2953,18 @@ for bad_identity in '{}' '{"awsRoleArn":"arn:aws:iam::123456789012:role/x","awsW
     ok "cloud identity $bad_identity: refused"
   fi
 done
+
+# --- Valkey, Infrared's API's shared cache (ADR 0122) ----------------------------------
+# Alone, on a plain k3s cluster, Valkey changes its own files and the repo's
+# README and nothing else: every other file renders as without it, so its zero
+# value renders what the template rendered before it existed.
+valkey_alone_changes="README.md registry/clusters/demo/components/valkey.yaml components/valkey/credentials.yaml
+  components/valkey/fence.yaml components/valkey/kustomization.yaml components/valkey/prepare.yaml components/valkey/valkey.yaml"
+"$work/render" -out "$work/valkey-alone" -cluster demo -flavor k3s -build-registry "" -valkey >/dev/null
+changed="$({ diff -rq "$work/k3s" "$work/valkey-alone" || true; } | sed -E "s#^Files $work/k3s/(.*) and .* differ\$#\\1#" | sort | tr '\n' ' ' | sed 's/ $//')"
+[ "$changed" = "$(words "$(tr '\n' ' ' <<<"$valkey_alone_changes")")" ] \
+  && ok "valkey-alone: renders what the plain k3s render does, but $changed" \
+  || bad "valkey-alone: differs from the plain k3s render in '$changed', want '$(words "$(tr '\n' ' ' <<<"$valkey_alone_changes")")'"
 
 # --- The network fence (ADR 0066 D1) -------------------------------------------------
 # With NetworkPolicies (the operator's INFRARED_NETWORK_POLICIES), every
@@ -4020,7 +4129,8 @@ for v in "k3s cert-manager external-secrets infisical kpack victoria-metrics-k8s
     "stores-backup platform-tokens" \
     "registry-plain stores-credentials zot" \
     "substrate-plain substrate-crds substrate-podcert substrate substrate-actors" \
-    "code-index-pull code-index"; do
+    "code-index-pull code-index" \
+    "valkey-plain valkey"; do
   read -r base names <<<"$v"
   for name in $names; do
     out="$work/disabled-$base-$name"

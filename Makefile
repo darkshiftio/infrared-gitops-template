@@ -56,6 +56,11 @@ STORES_SINGLE_NODE ?= false
 # INFRARED_TENANT_STORES, infrared-docs-internal ADR 0120). E.g.
 # make render STORES=true TENANT_STORES=true
 TENANT_STORES ?= false
+# VALKEY: true renders Valkey, Infrared's API's shared cache, in the namespace
+# infrared-cache, fenced to the API's pods, with no persistence (as
+# INFRARED_CACHE_VALKEY, infrared-docs-internal ADR 0122). E.g.
+# make render VALKEY=true
+VALKEY ?= false
 BACKUP   ?=
 DISABLED ?=
 CLOUD    ?=
@@ -158,7 +163,7 @@ render:
 		-edge "$(EDGE)" -platform-domain "$(PLATFORM_DOMAIN)" -infrared-host "$(INFRARED_HOST)" -domain-token-key "$(DOMAIN_TOKEN_KEY)" \
 		-tunnel-id "$(TUNNEL_ID)" -tunnel-credentials-key "$(TUNNEL_CREDENTIALS_KEY)" -edge-proof-secret "$(EDGE_PROOF_SECRET)" \
 		-private-edge=$(PRIVATE_EDGE) \
-		-stores=$(STORES) -stores-single-node=$(STORES_SINGLE_NODE) -tenant-stores=$(TENANT_STORES) -backup '$(BACKUP)' -disabled '$(DISABLED)' -cloud "$(CLOUD)" \
+		-stores=$(STORES) -stores-single-node=$(STORES_SINGLE_NODE) -tenant-stores=$(TENANT_STORES) -valkey=$(VALKEY) -backup '$(BACKUP)' -disabled '$(DISABLED)' -cloud "$(CLOUD)" \
 		-forge "$(FORGE)" -forge-url "$(FORGE_URL)" -registry "$(REGISTRY)" \
 		-substrate-capable=$(SUBSTRATE_CAPABLE) -pull-secret "$(PULL_SECRET)" \
 		-substrate-registry "$(SUBSTRATE_REGISTRY)" -registry-token '$(REGISTRY_TOKEN)' \

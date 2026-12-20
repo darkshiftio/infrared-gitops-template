@@ -74,6 +74,7 @@ Every `.tmpl` is executed against this value (JSON names equal Go names):
 | `.Stores` | `false` \| `true` | the operator's `INFRARED_STORES`: `true` renders the platform's own stores, CloudNativePG with one Postgres Cluster and SeaweedFS (see "The stores"), and on k3s keeps VMSingle's metrics on an `emptyDir` (see "Metrics with the stores") |
 | `.StoresSingleNode` | `false` \| `true` | the operator's `INFRARED_STORES_SINGLE_NODE` (chart value `stores.singleNode`): with `.Stores`, SeaweedFS runs on the cluster's one node, one server of each kind, every file written once (see "The stores"). `false` spreads it over three nodes as before; without `.Stores` it changes nothing |
 | `.TenantStores` | `false` \| `true` | the operator's `INFRARED_TENANT_STORES` (chart value `operator.tenantStores`, infrared-docs-internal ADR 0120): `true` renders the tenants' store, a Postgres apart from the platform's own for the databases Products' zones ask for, on this cluster with `.Stores` and on each of `.ZoneEdges`' clusters (see "The tenants' store"). `false`, the default, renders the files as before, and the operator leaves the key out |
+| `.Valkey` | absent or `false`, `true` | the operator's `INFRARED_CACHE_VALKEY` (chart value `cache.valkey.enabled`, infrared-docs-internal ADR 0122): `true` renders Valkey, Infrared's API's shared cache, in the namespace `infrared-cache`: one replica with no persistence, bounded by `maxmemory`, behind a password that only the API's namespace gets, and fenced to the API's pods (see "The API's cache"). `false`, the default, renders the files as before, and the operator leaves the key out |
 | `.Backup` | `{"Bucket": "acme-backups", "Provider": "", "Endpoint": "https://us-east-1.linodeobjects.com", "Region": "us-east-1", "Prefix": "", "Credentials": {"Secret": "", "AccessKeyIDKey": "", "SecretKeyKey": "", "Kind": ""}}` | the Installation's `spec.backup.destination`, which the operator seeds from its `INFRARED_BACKUP`: a bucket outside the cluster that the stores are copied to and the backups written to. `.Backup.Provider` is empty, `linode` or `s3` for an S3-compatible bucket with a key, as before the field existed, or `gcs` for Google Cloud Storage, which the cluster's own identities write and read (below). An empty `.Backup.Bucket` turns backups off, and with `.Stores` false there is nothing to copy. `.Backup.Endpoint` is empty for AWS S3; `.Backup.Region` may be empty. `.Backup.Prefix` is the path everything is kept under in the bucket, `<prefix>` below; empty is `.ClusterName`, as before the field existed. `.Backup.Credentials` is where the bucket's key is: the Secret in `.InfraredNamespace` and its two keys, and the credential's kind; each empty field is today's, `infrared-platform-tokens`, `backup-access-key-id`, `backup-secret-access-key` and `accessKey`, and the operator may send those explicitly, which renders the same files. Day one reads no other Secret or kind (`hack/render` refuses them). With `gcs`, `Kind` is `serviceAccount`, or empty for the same, and no key is read or copied: `.Backup.Endpoint` is `https://storage.googleapis.com` or empty, and `.PostgresArchive.Enabled` is refused, since Barman's archive writes through the S3 API with a key |
 | `.Disabled` | `[]` or `["infisical"]` | the operator's `INFRARED_DISABLED_COMPONENTS`: components, by Application name, that the template leaves out (see "Disabled components"), and `substrate-test-actors`, which the Infrared chart sets for its `substrate.testActors` and which changes nothing since Agent Substrate 1.0, which has no test actors (see "Agent Substrate"). No helper tests a list, so a template ranges over it: `[[ range .Disabled ]][[ if eq . "infisical" ]][[ $on = false ]][[ end ]][[ end ]]` |
 | `.Forge` | `` \| `gitea` | the forge the org's repos live on: `gitea` when the platform org's GitProvider is the Gitea the Infrared chart runs, `` for GitHub, as before (the operator never passes `github`). Test it with `eq .Forge "gitea"` |
@@ -133,8 +134,8 @@ JSON array (with `-tunnel-id`); `-sign-in-private` (with
 `-sign-in-private`); `-private-edge` (with `-edge gateway`, never with
 `-tunnel-id`); `-network-policies`; `-registry-pulls` and
 `-stores-security`; `-metrics-storage`; `-media-store`;
-`-stores-org-layout` and `-registry-paused`; and `-store-paths` and
-`-stores-migration`.
+`-stores-org-layout` and `-registry-paused`; `-store-paths` and
+`-stores-migration`; `-tenant-stores`; and `-valkey`.
 
 The zero value of every newer field renders exactly the files the template
 rendered before the field existed, with one exception, decided on 2026-10-06:
@@ -409,6 +410,7 @@ pull secret, existing Secrets, build registry, and the install's settings in
 | 30 | `telemetry` (with `.Telemetry.URL`, and the metrics stack left out) | `components/telemetry`: one vmagent that remote-writes to that URL (see "The telemetry plane") | vmagent v1.158.0, by digest |
 | 40 | `infrared` | `.InfraredChartRepo` `infrared`, values from this repo's `registry/clusters/<cluster>/values/infrared.yaml` | `.InfraredChartVersion` |
 | 41 | `code-index` (with the code index's pin and `.ImageRegistry`) | `components/code-index`: Infrared's code index, Zoekt and the code service | `<ImageRegistry>/infrared-codeindex`, the pin in `.Images` |
+| 41 | `valkey` (`.Valkey` only) | `components/valkey`: Valkey, Infrared's API's shared cache, in the namespace `infrared-cache` (see "The API's cache") | Valkey 9.2.2 (`docker.io/valkey/valkey:9.2.2-alpine`), by digest |
 | 100 | `argocd` | `components/argocd` (vendored `install.yaml`) | v3.6.7, its Redis 8.10.5-alpine by digest |
 
 Every component Application has a sync wave, `SkipDryRunOnMissingResource=true`
@@ -454,7 +456,7 @@ whose value is not a layer the API knows.
 
 | # | Layer (label value) | Applications, by wave | What else the API reads |
 |---|---|---|---|
-| 1 | Infrared (`infrared`) | `infrared` (40), sync only; `code-index` (41) | the chart's operator, api, ui and mcp Deployments |
+| 1 | Infrared (`infrared`) | `infrared` (40), sync only; `code-index` (41); `valkey` (41) | the chart's operator, api, ui and mcp Deployments |
 | 2 | Version control (`version-control`) | none | Gitea's Deployment, from the chart (`gitea.enabled`) |
 | 3 | GitOps (`gitops`) | `registry-<cluster>`, `appprojects` (0), `argocd` (100) | Argo CD's application controller and repo server |
 | 4 | Secrets (`secrets`) | `external-secrets` (10), `platform-tokens` (11), `infisical` (15), `stores-credentials` (19) | |
@@ -487,7 +489,7 @@ layer:
 | 20 to 23 | the registry inside the cluster, and Agent Substrate |
 | 25 to 26 | builds |
 | 30 | observability |
-| 40 to 41 | Infrared adopting itself, then its code index |
+| 40 to 41 | Infrared adopting itself, then its code index and its cache |
 | 100 | Argo CD managing itself |
 
 ### Builds
@@ -1574,6 +1576,33 @@ of the chart never makes that Secret again, even with the record in the org's
 values file (see "The install's settings"). Removing the Application, or naming
 `code-index` in `.Disabled`, removes the code index and nothing else.
 
+### The API's cache
+
+With `.Valkey` (the operator's `INFRARED_CACHE_VALKEY`, the Infrared chart's
+`cache.valkey.enabled`; infrared-docs-internal ADR 0122) the template runs
+Valkey, the Linux Foundation's BSD-licensed fork of Redis, as Infrared's API's
+shared cache: one place every replica of the API reads and writes, so an entry
+is worked out once and a change that busts it reaches every replica. It is a
+cache and nothing more: the CRDs stay the store of record, so an entry lost is
+worked out again, and removing the Application loses nothing. The `valkey`
+Application is wave 41, beside the code index, in the layer `infrared`, in the
+namespace `infrared-cache` (Pod Security restricted).
+
+| Object | What |
+|---|---|
+| Deployment `valkey` | One replica, replaced and never rolled (strategy `Recreate`): two pods side by side would be two caches, and a bust written to one would miss the other. `docker.io/valkey/valkey:9.2.2-alpine` by digest, as the image's own user (999), on a read-only filesystem, every capability dropped. `--save ''` and `--appendonly no`: nothing on a disk, and its working directory is on the read-only root, so a `SAVE` fails rather than fill a disk; a restart starts empty. `--maxmemory 256mb` with `--maxmemory-policy allkeys-lru`: a full cache makes room for a write by evicting the least recently used key. Requests 50m and 320Mi, limit 384Mi, which leaves Valkey's own overhead room above `maxmemory`. No disruption budget: one replica cannot move while one protects it |
+| Its password | The PreSync hook `valkey-prepare` (alpine/k8s) makes the Secret `valkey-auth` (key `password`, 48 letters and digits) once, if it is absent, and never replaces it. The container reads it from a read-only mount and writes `requirepass` into a file in memory that only its user reads, which it passes to `valkey-server`: the password is never on the command line, in the environment or on a disk. To change it, delete the Secret; the next sync makes a new one, which Valkey reads at its next start, and the API at its next connection, within five minutes, with no restart |
+| Service `valkey` | `valkey.infrared-cache.svc:6379`, the address the API is given |
+| NetworkPolicy `valkey` | Every pod in `infrared-cache` takes a connection from infrared-api's pods alone (namespace `.InfraredNamespace`, `app.kubernetes.io/component: api`, `app.kubernetes.io/part-of: infrared`: labels the chart gives the API's pods whatever its `nameOverride` names them), on 6379 alone. Rendered with Valkey whether or not the network fence is on |
+| NetworkPolicy `valkey-egress` | Valkey's pod opens no connection: no replica, no cluster bus, no name to resolve, DNS included. The hook is not Valkey's pod, and still reaches the Kubernetes API |
+| ClusterSecretStore `infrared-cache` and ExternalSecret `infrared-valkey` | The store reads `valkey-auth`, and only it, as `valkey-credentials-reader`, for `.InfraredNamespace` alone (`conditions`); the ExternalSecret copies its key `password` into `.InfraredNamespace` as `infrared-valkey`, the Secret the Infrared chart's `cache.valkey` values hand the API. Store in wave 1, copy in wave 2, after the hook has waited for External Secrets' webhook |
+
+No metrics yet: Valkey serves none without an exporter beside it, so vmagent
+scrapes nothing in `infrared-cache`. The `infrared` Application does not carry
+`cache.valkey.enabled`: the install's values file turns it on and off, as it
+does `summaryvideo.store`, and a carried value would win over it. Off, every
+file of it renders to comments only, as before.
+
 ### Metrics with the stores
 
 The `victoria-metrics-k8s-stack` Application runs VictoriaMetrics' single node
@@ -2309,7 +2338,8 @@ neither carried in the `infrared` Application's `components.disabled` nor
 listed in the repo's README as left out.
 
 The template does not follow dependencies, so leave out only what nothing
-else needs: without `external-secrets` the edge gets no tokens, without
+else needs: without `external-secrets` the edge gets no tokens and Valkey
+never syncs (its hook waits for External Secrets' webhook), without
 `cert-manager` no certificates, without `kpack` there are no builds, and without
 `postgres` SeaweedFS has no filer store.
 

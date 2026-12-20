@@ -74,6 +74,9 @@ components/
   cloudnative-pg/          the Barman Cloud plugin's certificates
 [[- end ]]
 [[- end ]]
+[[- if .Valkey ]]
+  valkey/                  Valkey, Infrared's API's shared cache: no persistence, bounded, its password for the API alone
+[[- end ]]
 products/                  yours: one directory per product (see "Products")
 ```
 
@@ -176,6 +179,9 @@ products/                  yours: one directory per product (see "Products")
 | 40 | `infrared` | the Infrared control plane (operator, api, ui, mcp) |
 [[- if and $codeIndex (not (contains " code-index " $disabled)) ]]
 | 41 | `code-index` | Infrared's code index (namespace `code-index`): the repositories its record names, at their pinned commits, searchable by infrared-api alone. Its record (the Secret `code-index-settings`) and its credential for private repositories (the Secret `code-index-credentials`) are the install's, copied from `[[ .InfraredNamespace ]]/infrared-platform-tokens` |
+[[- end ]]
+[[- if and .Valkey (not (contains " valkey " $disabled)) ]]
+| 41 | `valkey` | Valkey, Infrared's API's shared cache (namespace `infrared-cache`): no persistence, at most 256 MB, the least recently used key evicted first. Only infrared-api's pods reach it, with the password of the Secret `valkey-auth`, which a PreSync hook makes in the cluster and the store `infrared-cache` copies to `[[ .InfraredNamespace ]]/infrared-valkey` |
 [[- end ]]
 | 100 | `argocd` | Argo CD, managing itself |
 [[- $left := "" ]][[ range .Disabled ]][[ if ne . "substrate-test-actors" ]][[ if $left ]][[ $left = printf "%s, `%s`" $left . ]][[ else ]][[ $left = printf "`%s`" . ]][[ end ]][[ end ]][[ end ]]

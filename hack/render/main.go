@@ -218,6 +218,12 @@ type Data struct {
 	// Products' zones ask for, on this cluster with Stores and on each of
 	// ZoneEdges' clusters. False, the default, renders the files as before.
 	TenantStores bool `json:"TenantStores,omitempty"`
+	// Valkey is the operator's INFRARED_CACHE_VALKEY, the chart's
+	// cache.valkey.enabled (infrared-docs-internal ADR 0122): Valkey,
+	// Infrared's API's shared cache, in the namespace infrared-cache, with no
+	// persistence, bounded and behind a password that reaches the API alone.
+	// False, the default, renders the files as before.
+	Valkey bool `json:"Valkey,omitempty"`
 	// Backup is the destination of the install's backups, outside the cluster:
 	// the Installation's spec.backup.destination, which the operator seeds from
 	// the chart's INFRARED_BACKUP. An empty Bucket turns backups off, and with
@@ -896,6 +902,7 @@ func main() {
 	flag.BoolVar(&d.Stores, "stores", false, "Stores: the platform's own Postgres and SeaweedFS")
 	flag.BoolVar(&d.StoresSingleNode, "stores-single-node", false, "StoresSingleNode: with Stores, SeaweedFS on the cluster's one node, every file once")
 	flag.BoolVar(&d.TenantStores, "tenant-stores", false, "TenantStores: the tenants' Postgres, for the databases zones ask for (ADR 0120)")
+	flag.BoolVar(&d.Valkey, "valkey", false, "Valkey: the API's shared cache in infrared-cache (INFRARED_CACHE_VALKEY, ADR 0122)")
 	flag.Var(backupFlag{&d.Backup}, "backup", `Backup, as JSON: {"bucket": "...", "endpoint": "https://...", "region": "...", "prefix": "...", "provider": "gcs"} (empty: no backups)`)
 	flag.Var(disabledFlag{&d.Disabled}, "disabled", `Disabled, as a JSON array of component names: ["infisical"] (empty: none)`)
 	flag.StringVar(&d.Forge, "forge", "", `Forge: "" (GitHub, as before) or "gitea"`)
@@ -1027,6 +1034,7 @@ func mergeDataFile(d *Data, path string) error {
 		"stores":                 func() { d.Stores = explicit.Stores },
 		"stores-single-node":     func() { d.StoresSingleNode = explicit.StoresSingleNode },
 		"tenant-stores":          func() { d.TenantStores = explicit.TenantStores },
+		"valkey":                 func() { d.Valkey = explicit.Valkey },
 		"backup":                 func() { d.Backup = explicit.Backup },
 		"disabled":               func() { d.Disabled = explicit.Disabled },
 		"forge":                  func() { d.Forge = explicit.Forge },

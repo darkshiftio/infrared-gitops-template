@@ -1,0 +1,71 @@
+[[- if .Valkey -]]
+# =============================================================================
+# Who reaches Valkey, and where Valkey goes (infrared-docs-internal ADR 0122).
+# =============================================================================
+# Always rendered with Valkey, whether or not the network fence is on: the
+# cache holds what the API keeps for every org.
+#
+#   - valkey: every pod in infrared-cache takes a connection from
+#     infrared-api's pods alone (namespace [[ .InfraredNamespace ]],
+#     app.kubernetes.io/component api, app.kubernetes.io/part-of infrared:
+#     labels the chart gives the API's pods whatever its nameOverride names
+#     them, which app.kubernetes.io/name follows), on 6379 alone. No other pod
+#     of Infrared, no org's namespace and no zone reaches it, and the password
+#     does the rest.
+#   - valkey-egress: Valkey opens no connection of its own: no replica, no
+#     cluster bus, no name to resolve, so none is allowed, DNS included. The
+#     hook (prepare.yaml) is not Valkey's pod and still reaches the
+#     Kubernetes API.
+#
+# No metrics yet: Valkey serves none without an exporter beside it, and vmagent
+# scrapes nothing here.
+#
+# Wave -1, before Valkey's pod (0).
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: valkey
+  namespace: infrared-cache
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/part-of: infrared
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: [[ .InfraredNamespace ]]
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: api
+              app.kubernetes.io/part-of: infrared
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: valkey-egress
+  namespace: infrared-cache
+  labels:
+    app.kubernetes.io/name: valkey
+    app.kubernetes.io/part-of: infrared
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: valkey
+  policyTypes:
+    - Egress
+[[- else -]]
+# Valkey, the API's shared cache, is off (INFRARED_CACHE_VALKEY): this file
+# holds no objects.
+[[- end ]]
