@@ -1524,9 +1524,9 @@ for v in "${variants[@]}"; do
       # The last group builds files and a start command with no language
       # (procfile alone), after every language's group.
       [ "$(sel "$b" 'select(.kind == "ClusterBuilder") | .spec.order | map(.group | map(.id) | join("+")) | join(" ")')" \
-          = "paketo-buildpacks/ca-certificates+paketo-buildpacks/node-engine+paketo-buildpacks/npm-install+paketo-buildpacks/node-run-script+paketo-buildpacks/go-dist+paketo-buildpacks/git+paketo-buildpacks/go-mod-vendor+paketo-buildpacks/go-build+paketo-buildpacks/procfile+paketo-buildpacks/environment-variables+paketo-buildpacks/image-labels paketo-buildpacks/go paketo-buildpacks/web-servers paketo-buildpacks/nodejs paketo-buildpacks/procfile" ] \
+          = "paketo-buildpacks/ca-certificates+paketo-buildpacks/node-engine+paketo-buildpacks/npm-install+paketo-buildpacks/node-run-script+paketo-buildpacks/go-dist+paketo-buildpacks/git+paketo-buildpacks/go-mod-vendor+paketo-buildpacks/go-build+paketo-buildpacks/procfile+paketo-buildpacks/environment-variables+paketo-buildpacks/image-labels paketo-buildpacks/go paketo-buildpacks/web-servers paketo-buildpacks/nodejs paketo-buildpacks/python paketo-buildpacks/ruby paketo-buildpacks/java paketo-buildpacks/dotnet-core paketo-buildpacks/procfile" ] \
         && ok "$variant: the builder's groups end with procfile alone" \
-        || bad "$variant: the builder's groups are not Go with a UI, go, web-servers, nodejs, then procfile alone"
+        || bad "$variant: the builder's groups are not Go with a UI, go, web-servers, nodejs, python, ruby, java, dotnet-core, then procfile alone"
       ok "$variant: builds component complete, kpack clones with $source_secret"
     else
       bad "$variant: components/builds built nothing"
