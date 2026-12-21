@@ -5,7 +5,10 @@
 # =============================================================================
 # Envoy runs as two replicas behind the ClusterIP Service edge, on no node's
 # ports and behind no load balancer: cloudflared (tunnel.yaml) is the only way
-# in. The visitor's TLS ends at Cloudflare, and cloudflared reaches Envoy over
+# in. A rollout replaces one replica at a time and adds none (maxSurge 0,
+# maxUnavailable 1), as cloudflared's does, so it fits on nodes with no room for
+# a third pod while the other serves (workspace TODO 1123); the budget keeps
+# one serving through a node's drain. The visitor's TLS ends at Cloudflare, and cloudflared reaches Envoy over
 # plain HTTP inside the cluster, so the listener needs no certificate and the
 # cluster no cert-manager. The listener keeps the name https, the section a
 # zone's HTTPRoute names (Infrared's generic chart, gateway.sectionName), so a
@@ -37,6 +40,13 @@ spec:
     kubernetes:
       envoyDeployment:
         replicas: 2
+        strategy:
+          type: RollingUpdate
+          rollingUpdate:
+            maxSurge: 0
+            maxUnavailable: 1
+      envoyPDB:
+        minAvailable: 1
       # A fixed name, edge: cloudflared sends every request there.
       envoyService:
         name: edge

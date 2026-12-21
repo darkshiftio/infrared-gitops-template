@@ -2045,6 +2045,17 @@ func TestZoneEdges(t *testing.T) {
 			t.Errorf("the AppProject zone-edges lacks %s", z.Cluster)
 		}
 	}
+	// Rollouts that fit on the cluster's system nodes (workspace TODO 1123): the controller's and the proxy's add no
+	// pod, and the proxy keeps two replicas with a budget of one, so one serves through a rollout or a drain.
+	surge0 := "type: RollingUpdate\n%[1]srollingUpdate:\n%[1]s  maxSurge: 0\n%[1]s  maxUnavailable: 1\n"
+	if want := "deployment:\n            envoyGateway:\n              strategy:\n                " +
+		fmt.Sprintf(surge0, "                "); strings.Count(apps, want) != len(two) {
+		t.Errorf("zone-edges.yaml: each cluster's Envoy Gateway controller rolls with maxSurge 0, maxUnavailable 1 (%q):\n%s", want, apps)
+	}
+	if gw, want := got["components/zone-edge/gateway.yaml"], "replicas: 2\n        strategy:\n          "+
+		fmt.Sprintf(surge0, "          ")+"      envoyPDB:\n        minAvailable: 1\n"; !strings.Contains(gw, want) {
+		t.Errorf("gateway.yaml: the EnvoyProxy keeps 2 replicas, rolls with maxSurge 0, maxUnavailable 1, and a budget of 1 (%q):\n%s", want, gw)
+	}
 	if strings.Count(apps, "project: zone-edges\n") != 6 || strings.Contains(apps, mgmt) {
 		t.Errorf("zone-edges.yaml: every Application in zone-edges, and never the management cluster's tunnel:\n%s", apps)
 	}
