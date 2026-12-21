@@ -44,6 +44,16 @@ spec:
         valuesObject:
           crds:
             enabled: false
+          # The controller's rollout replaces its one pod and adds none, so it
+          # fits on the cluster's system nodes with no room for a second
+          # (workspace TODO 1123). The edge keeps serving while it restarts.
+          deployment:
+            envoyGateway:
+              strategy:
+                type: RollingUpdate
+                rollingUpdate:
+                  maxSurge: 0
+                  maxUnavailable: 1
   destination:
     name: [[ .Cluster ]]
     namespace: envoy-gateway-system
