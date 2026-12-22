@@ -92,6 +92,12 @@ imagePullSecrets:
 # =============================================================================
 # The buildpacks kpack may use, pinned by tag AND digest.
 # =============================================================================
+# nodejs 11.2.0 (2026-12-18), whose node-engine (9.1.0) offers Node 26.15.1, the fix for CVE-2026-143945
+# (critical in 26.15.0; workspace TODO 1149): an app built through the nodejs group that asks for Node 26
+# resolves to it. Of its fifteen buildpacks only node-engine changed, and node-engine only swapped 26.14.0 for
+# 26.15.1: Node 20, 22 and 24 and the default are 11.1.0's. infrared-runner asks for >=26.15.1 since its #43
+# and fails to build on anything older. web-servers 5.0.0 still carries node-engine 9.0.0, Node at build time
+# for its static sites, until a web-servers release takes 9.1.0.
 # nodejs 11.1.0, whose node-engine (9.0.0) and npm-install (2.4.1) are web-servers 5.0.0's: an app built
 # through the nodejs group that asks for Node 26 (infrared-runner's BP_NODE_VERSION 26.*) resolves to
 # 26.15.0, 0 critical and 22 high with a fix (the tar of the npm it bundles), where nodejs 10.18.0's
@@ -128,7 +134,7 @@ metadata:
 spec:
   sources:
     - image: docker.io/paketobuildpacks/go:4.24.1@sha256:6b8ad5f4f1d4a9a8c93d4395c41e1a8765f1fec97d39c49f8631ceaceba63b92
-    - image: docker.io/paketobuildpacks/nodejs:11.1.0@sha256:47058c8f06120d2e025ae62b753b3cf2208ba5de7e44caaa450648a15b26cb27
+    - image: docker.io/paketobuildpacks/nodejs:11.2.0@sha256:d9c54d9643e66cfcf0e191ee49423308898d20ed2efa87525d12c0b48b3ad4a4
     - image: docker.io/paketobuildpacks/web-servers:5.0.0@sha256:2086ae0a0d2b616f6dd0a262d48902f9ea56c23d015e8573fb11c213150f2a93
     - image: docker.io/paketobuildpacks/python:2.73.0@sha256:ea24d498f2abd4e53526d5f90fec2becb90323aa0633dcb84db83de736b92b5d
     - image: docker.io/paketobuildpacks/ruby:3.7.1@sha256:9054ab0c637f249bd4859a91f0fb43310fb8f4fdf39aa9913315a5105887122a
