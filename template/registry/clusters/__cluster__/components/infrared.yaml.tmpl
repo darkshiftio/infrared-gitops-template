@@ -137,6 +137,14 @@ spec:
               tag: [[ .Tag | quote ]]
               digest: [[ .Digest | quote ]]
 [[- end ]][[ end ]]
+[[- /* The agent's own image (the chart's agent.image, the runner's image
+split): handed only when the install sets it, since unset is runner.image. */]]
+[[- with index .Images "agent" ]][[ if and $pin (or .Tag .Digest) ]]
+          agent:
+            image:
+              tag: [[ .Tag | quote ]]
+              digest: [[ .Digest | quote ]]
+[[- end ]][[ end ]]
           setup:
             existingSecret: infrared-setup
           session:
