@@ -68,7 +68,7 @@ Every `.tmpl` is executed against this value (JSON names equal Go names):
 | `.EdgeProofSecret` | absent or ``, `infrared-edge-proof` | the operator's `INFRARED_EDGE_PROOF_SECRET`, the Infrared chart's `api.clientAddressProof.enabled`, in gateway mode with an `.InfraredHost` only: the Secret in `.InfraredNamespace` whose key `credential` the edge stamps on every request for Infrared's API, as `X-Infrared-Edge-Proof`, so the API believes the client-address header (`CF-Connecting-IP`) only on a request that came through the edge (workspace TODO 473, F4; infrared-docs-internal ADR 0066 D2). The `infrared` route then has a first rule for the API's paths through the HTTPRouteFilter `infrared-edge-proof`, and the ClientTrafficPolicy `edge` strips a client's copy (see "The edge's proof"); the operator makes the Secret before it renders them. Empty, no stamp, as before |
 | `.PrivateEdge` | absent or `false`, `true` | the Installation's `spec.privateEdge`, in gateway mode only (infrared-docs-internal ADR 0100 D2): the edge serves its names inside the cluster alone, with no Cloudflare Tunnel and no public name. It renders as behind a tunnel without cloudflared: Envoy binds no node's ports behind the ClusterIP Service `edge`, the Gateway's certificate comes from the certificate authority inside the cluster, and external-dns, external-dns-domain and Cloudflare's origin issuer are left out, so no Cloudflare token is read, not even `.DomainTokenKey`'s; the `infrared` Application carries `installation.privateEdge: true` (see "The private edge"). The operator hands it only on a gateway edge, with no tunnel and no custom hostnames; were either there all the same, the private edge wins and every file renders as without them. `false`, as before |
 | `.ImageRegistry` | `` or `ghcr.io/darkshiftio` | the registry of Infrared's own images (`INFRARED_IMAGE_REGISTRY`); empty keeps the chart's |
-| `.Images` | `{"api": {"Tag": "v0.1.0", "Digest": "sha256:…"}, …}` | each component's pin (`INFRARED_IMAGES`), keyed `operator`, `api`, `ui`, `mcp`, `runner`, and `code-index`, which the chart hands on only with `codeIndex.enabled` (see "The code index"); empty keeps the chart's. Read an entry with `index .Images "api"` (a missing key is the zero pin; `.Images.api` would fail the render), and test its `.Tag` or `.Digest`: `with` on an entry always runs |
+| `.Images` | `{"api": {"Tag": "v0.1.0", "Digest": "sha256:…"}, …}` | each component's pin (`INFRARED_IMAGES`), keyed `operator`, `api`, `ui`, `mcp`, `runner`, `agent`, which the chart hands on only when the install sets `agent.image` (the agent's own image; unset, every container runs the runner's), and `code-index`, which the chart hands on only with `codeIndex.enabled` (see "The code index"); empty keeps the chart's. Read an entry with `index .Images "api"` (a missing key is the zero pin; `.Images.api` would fail the render), and test its `.Tag` or `.Digest`: `with` on an entry always runs |
 | `.Cloud` | `` \| `aws` \| `linode` \| `gcp` | the cloud of the nodes, from their providerID (`gcp`: GKE's `gce://`); `` is any other, or none |
 | `.SubstrateCapable` | `false` | the operator's preflight: whether the cluster can host Agent Substrate. With `.Stores` and `.Registry` too, the template runs Substrate (see "Agent Substrate"); while it is false, or either of those is unset, the template leaves Substrate out |
 | `.Stores` | `false` \| `true` | the operator's `INFRARED_STORES`: `true` renders the platform's own stores, CloudNativePG with one Postgres Cluster and SeaweedFS (see "The stores"), and on k3s keeps VMSingle's metrics on an `emptyDir` (see "Metrics with the stores") |
@@ -337,7 +337,7 @@ set, so a cluster without it renders the same file as before:
 | `.InfraredChartRepo`, always | `gitops.chartRepository` |
 | `.RegistryToken` | `registryToken: {gcpServiceAccount, registry}`, or on AWS `registryToken: {aws: {region, roleArn}, registry}` (`roleArn` only when set), and `imagePullSecrets: []` in place of `.ImagePullSecret`, which the chart derives from the token |
 | `.CloudIdentity` | `cloudIdentity: {gcpServiceAccount, aws: {roleARN}}`, or `aws: {hostNetwork: true}` or `aws: {webIdentity: true}` instead of `roleARN`; each part only when set, and nothing without `.CloudIdentity` |
-| `.Images` (operator, api, ui, runner, mcp, and the code index's `image`) | each component's `image: {tag, digest}`, only while `.InfraredChartVersion` is `.RunningChartVersion` (or that is absent) |
+| `.Images` (operator, api, ui, runner, agent, mcp, and the code index's `image`) | each component's `image: {tag, digest}`, only while `.InfraredChartVersion` is `.RunningChartVersion` (or that is absent) |
 | `.NetworkPolicies` | `tenancy.networkPolicies.enabled: true` |
 | `.RegistryPulls` | `tenancy.registryPulls.enabled: true` |
 | `.StoresSecurity` | `tenancy.storesSecurity.enabled: true` |
@@ -545,10 +545,10 @@ credentials are as above.
 
 With `.ImageRegistry` set the `infrared` Application also passes
 `image.registry`, and for each entry of `.Images` that component's
-`<component>.image.tag` and `.digest` (`operator`, `api`, `ui`, `runner`, and
-`mcp.image` beside the MCP Secrets), so Argo CD's adoption keeps every image
-where the install pinned it. A template version that is not a `v` tag (a
-commit SHA) renders quoted, so a SHA of digits stays a string.
+`<component>.image.tag` and `.digest` (`operator`, `api`, `ui`, `runner`,
+`agent`, and `mcp.image` beside the MCP Secrets), so Argo CD's adoption keeps
+every image where the install pinned it. A template version that is not a `v`
+tag (a commit SHA) renders quoted, so a SHA of digits stays a string.
 
 ### The edge
 

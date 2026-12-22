@@ -440,7 +440,8 @@ cat >"$work/gateway.json" <<EOF
     "api": {"tag": "v0.1.0", "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000002"},
     "ui": {"tag": "v0.1.0", "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000003"},
     "mcp": {"tag": "v0.1.0", "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000004"},
-    "runner": {"tag": "v0.1.0", "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000005"}
+    "runner": {"tag": "v0.1.0", "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000005"},
+    "agent": {"tag": "v0.1.0", "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000006"}
   },
   "Cloud": "linode",
   "SubstrateCapable": false
@@ -1920,9 +1921,9 @@ for v in "${variants[@]}"; do
     # The infrared Application keeps the operator's images and a SHA as a string.
     app="$reg/components/infrared.yaml"
     want="$(yq -p json -r '.ImageRegistry' "$data_file")"
-    for c in operator api ui mcp runner; do want="$want $(yq -p json -r ".Images.$c.tag + \"@\" + .Images.$c.digest" "$data_file")"; done
+    for c in operator api ui mcp runner agent; do want="$want $(yq -p json -r ".Images.$c.tag + \"@\" + .Images.$c.digest" "$data_file")"; done
     got="$(sel "$app" '.spec.sources[0].helm.valuesObject.image.registry')"
-    for c in operator api ui mcp runner; do got="$got $(sel "$app" ".spec.sources[0].helm.valuesObject.$c.image.tag + \"@\" + .spec.sources[0].helm.valuesObject.$c.image.digest")"; done
+    for c in operator api ui mcp runner agent; do got="$got $(sel "$app" ".spec.sources[0].helm.valuesObject.$c.image.tag + \"@\" + .spec.sources[0].helm.valuesObject.$c.image.digest")"; done
     [ "$got" = "$want" ] && ok "$variant: infrared Application pins every image of ghcr.io/demo-org by digest" || bad "$variant: infrared Application images: $got, want $want"
     [ "$(sel "$app" '.spec.sources[0].helm.valuesObject.gitops.templateVersion | tag')" = '!!str' ] \
       && [ "$(sel "$app" '.spec.sources[0].helm.valuesObject.gitops.templateVersion')" = "$(yq -p json -r '.templateVersion' "$data_file")" ] \
@@ -3922,7 +3923,7 @@ done
 # release. While the gitops repo deploys that chart version the render is the one
 # it always was; once the repo pins a newer chart (an upgrade), the pins are left
 # out, so Argo CD runs the newer chart's images and its operator pins its own.
-pins_images="{\"operator\":{\"tag\":\"v0.1.0\",\"digest\":\"sha256:$(printf 'a%.0s' $(seq 64))\"},\"code-index\":{\"tag\":\"$ci_tag\",\"digest\":\"$ci_digest\"}}"
+pins_images="{\"operator\":{\"tag\":\"v0.1.0\",\"digest\":\"sha256:$(printf 'a%.0s' $(seq 64))\"},\"agent\":{\"tag\":\"v0.1.0\",\"digest\":\"sha256:$(printf 'b%.0s' $(seq 64))\"},\"code-index\":{\"tag\":\"$ci_tag\",\"digest\":\"$ci_digest\"}}"
 for v in pins-before pins-running pins-upgrade; do
   case $v in
     pins-before) extra="" ;;
@@ -3942,14 +3943,25 @@ changed="$({ diff -rq "$work/pins-before" "$work/pins-upgrade" || true; } | sed 
 [ "$changed" = "$infrared_app" ] \
   && ok "pins-upgrade: a newer chart in the repo changes only the infrared Application" \
   || bad "pins-upgrade: differs in '$changed', want only $infrared_app"
-got="$(yq -o json -I0 '.spec.sources[0].helm.valuesObject | [.operator, .codeIndex.enabled, .codeIndex.image, .image.registry]' "$work/pins-upgrade/$infrared_app")"
-[ "$got" = '[null,true,null,"ghcr.io/demo-org"]' ] \
-  && ok "pins-upgrade: no operator or code index image pin, the code index still on and the registry kept" \
-  || bad "pins-upgrade: the infrared Application's pins are $got, want [null,true,null,\"ghcr.io/demo-org\"]"
-got="$(yq -o json -I0 '.spec.sources[0].helm.valuesObject | [.operator.image.tag, .codeIndex.image.tag]' "$work/pins-running/$infrared_app")"
-[ "$got" = "[\"v0.1.0\",\"$ci_tag\"]" ] \
-  && ok "pins-running: the operator and code index pins are there" \
+got="$(yq -o json -I0 '.spec.sources[0].helm.valuesObject | [.operator, .agent, .codeIndex.enabled, .codeIndex.image, .image.registry]' "$work/pins-upgrade/$infrared_app")"
+[ "$got" = '[null,null,true,null,"ghcr.io/demo-org"]' ] \
+  && ok "pins-upgrade: no operator, agent or code index image pin, the code index still on and the registry kept" \
+  || bad "pins-upgrade: the infrared Application's pins are $got, want [null,null,true,null,\"ghcr.io/demo-org\"]"
+got="$(yq -o json -I0 '.spec.sources[0].helm.valuesObject | [.operator.image.tag, .agent.image.tag, .agent.image.digest, .codeIndex.image.tag]' "$work/pins-running/$infrared_app")"
+[ "$got" = "[\"v0.1.0\",\"v0.1.0\",\"sha256:$(printf 'b%.0s' $(seq 64))\",\"$ci_tag\"]" ] \
+  && ok "pins-running: the operator, agent and code index pins are there" \
   || bad "pins-running: the pins are $got"
+# The agent's own image (the Infrared chart's agent.image, the runner's image
+# split): a pin with neither a tag nor a digest renders nothing, and the render
+# without one is the render before the key existed.
+"$work/render" -out "$work/pins-agent-empty" -cluster demo -flavor k3s -build-registry "" -chart-version 0.1.0 \
+  -image-registry ghcr.io/demo-org -images "${pins_images/\"tag\":\"v0.1.0\",\"digest\":\"sha256:$(printf 'b%.0s' $(seq 64))\"/\"tag\":\"\",\"digest\":\"\"}" >/dev/null
+"$work/render" -out "$work/pins-agent-none" -cluster demo -flavor k3s -build-registry "" -chart-version 0.1.0 \
+  -image-registry ghcr.io/demo-org -images "$(jq -c 'del(.agent)' <<<"$pins_images")" >/dev/null
+[ "$(yq -o json -I0 '.spec.sources[0].helm.valuesObject.agent' "$work/pins-agent-empty/$infrared_app")" = null ] \
+  && diff -r "$work/pins-agent-empty" "$work/pins-agent-none" >/dev/null \
+  && ok "pins-agent: an agent pin with neither a tag nor a digest renders as none does, no agent key" \
+  || bad "pins-agent: an empty agent pin renders an agent key, or otherwise than none"
 
 [ "$(yq -o json -I0 '.spec.sources[0].helm.valuesObject.registry' "$work/registry-alone/$infrared_app")" = "{\"address\":\"$zot_registry\"}" ] \
   && ok "registry-alone: the infrared Application carries the registry's address without the stores" \
