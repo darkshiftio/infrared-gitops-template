@@ -1,5 +1,6 @@
 [[- $ci := index .Images "code-index" ]][[ $codeIndex := and .ImageRegistry (or $ci.Tag $ci.Digest) ]][[ $codeIndexPull := and $codeIndex .ImagePullSecret ]]
-[[- if (or (eq .Edge "gateway") (and .Stores .Backup.Bucket) (and .Stores .SubstrateCapable .Registry .ImagePullSecret) $codeIndex) -]]
+[[- $vm := true ]][[ range .Disabled ]][[ if eq . "victoria-metrics-k8s-stack" ]][[ $vm = false ]][[ end ]][[ end ]][[ $alertsSlack := and .AlertsSlack $vm ]]
+[[- if (or (eq .Edge "gateway") (and .Stores .Backup.Bucket) (and .Stores .SubstrateCapable .Registry .ImagePullSecret) $codeIndex $alertsSlack) -]]
 # =============================================================================
 # infrared-platform: the one place the platform's tokens are read from.
 # =============================================================================
@@ -43,6 +44,10 @@
 #   code-index-github-app-private-key
 #                          code-index/code-index-credentials (its GitHub App;
 #                          empty without one)
+[[- end ]]
+[[- if $alertsSlack ]]
+#   alerts-slack-webhook   monitoring/infrared-alerts-slack (Slack's incoming
+#                          webhook, for Alertmanager's receiver slack)
 [[- end ]]
 [[- if and .Stores .SubstrateCapable .Registry .ImagePullSecret ]]
 #
@@ -120,6 +125,9 @@ spec:
 [[- if $codeIndex ]]
         - code-index
 [[- end ]]
+[[- if $alertsSlack ]]
+        - monitoring
+[[- end ]]
   provider:
     kubernetes:
       remoteNamespace: [[ .InfraredNamespace ]]
@@ -136,6 +144,6 @@ spec:
           namespace: [[ .InfraredNamespace ]]
 [[- else -]]
 # The platform's tokens are copied only for the edge when it is a Gateway, for
-# the stores' backups, for Agent Substrate's pull secret and for the code index:
-# no store.
+# the stores' backups, for Agent Substrate's pull secret, for the code index and
+# for Slack's webhook (INFRARED_ALERTS_SLACK): no store.
 [[- end ]]

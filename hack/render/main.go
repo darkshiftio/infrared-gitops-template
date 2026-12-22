@@ -444,6 +444,15 @@ type Data struct {
 	// (see "The metrics' door"). False renders as before the field existed,
 	// and an operator leaves it out of the data.
 	NodeExporterAuth bool `json:"NodeExporterAuth,omitempty"`
+	// AlertsSlack is the operator's INFRARED_ALERTS_SLACK, the chart's
+	// observability.alerts.slack.enabled (workspace TODO 1117): Alertmanager
+	// sends the install's own alerts labelled infrared_slack, the copy of
+	// Grype's database's, to Slack too, through the incoming webhook a person
+	// adds to the Secret infrared-platform-tokens as alerts-slack-webhook,
+	// which an ExternalSecret copies into monitoring (see "Slack"). Without
+	// the metrics stack it renders nothing. False renders as before the field
+	// existed, and an operator leaves it out of the data.
+	AlertsSlack bool `json:"AlertsSlack,omitempty"`
 	// MediaStore is the operator's INFRARED_MEDIA_STORE, the Infrared chart's
 	// summaryvideo.store, where the API keeps its videos and pictures
 	// (infrared-docs-internal ADR 0087, D4 and D7): both or objectStore puts
@@ -949,6 +958,8 @@ func main() {
 		"MetricsAuthAudience: with -metrics-auth, the audience of the API's and the operator's tokens, a DNS label such as infrared-metrics (INFRARED_METRICS_TOKEN_AUDIENCE)")
 	flag.BoolVar(&d.NodeExporterAuth, "node-exporter-auth", false,
 		"NodeExporterAuth: node-exporter behind kube-rbac-proxy, which vmagent scrapes with its own token (INFRARED_NODE_EXPORTER_AUTH)")
+	flag.BoolVar(&d.AlertsSlack, "alerts-slack", false,
+		"AlertsSlack: the install's own alerts labelled infrared_slack go to Slack too, through the webhook in infrared-platform-tokens (INFRARED_ALERTS_SLACK)")
 	flag.StringVar(&d.MediaStore, "media-store", "",
 		`MediaStore: "" (the chart's volume, as before), "both" or "objectStore": the API's videos and pictures in SeaweedFS's bucket media (INFRARED_MEDIA_STORE)`)
 	flag.BoolVar(&d.StoresOrgLayout, "stores-org-layout", false,
@@ -1082,6 +1093,7 @@ func mergeDataFile(d *Data, path string) error {
 		"node-exporter-auth": func() {
 			d.NodeExporterAuth = explicit.NodeExporterAuth
 		},
+		"alerts-slack": func() { d.AlertsSlack = explicit.AlertsSlack },
 	}
 	for name, apply := range overrides {
 		if set[name] {

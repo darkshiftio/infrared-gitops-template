@@ -107,6 +107,7 @@ Every `.tmpl` is executed against this value (JSON names equal Go names):
 | `.MetricsAuthIssuer` | absent or ``, `https://container.googleapis.com/v1/projects/<project>/locations/<location>/clusters/<cluster>` | with `.MetricsAuth`, the cluster's service account issuer, which the operator reads from the Kubernetes API's discovery document at start: the door's users for the API and the operator check a token against it, by the discovery document and keys the issuer publishes, so it must publish them (GKE's and EKS's do; k3s's does not). An `https` URL with no query or fragment; empty renders no such user |
 | `.MetricsAuthAudience` | absent or ``, `infrared-metrics` | with `.MetricsAuth`, the operator's `INFRARED_METRICS_TOKEN_AUDIENCE`, the chart's `observability.metricsAuth.audience`: the `aud` claim those users match, a DNS label (vmauth reads the value as a regular expression) |
 | `.NodeExporterAuth` | absent or `false`, `true` | the operator's `INFRARED_NODE_EXPORTER_AUTH`, the chart's `observability.nodeExporterAuth.enabled`: node-exporter answers only behind kube-rbac-proxy, which vmagent's own token gets through (see "The metrics' door") |
+| `.AlertsSlack` | absent or `false`, `true` | the operator's `INFRARED_ALERTS_SLACK`, the chart's `observability.alerts.slack.enabled` (workspace TODO 1117): Alertmanager sends the install's own alerts labelled `infrared_slack`, the copy of Grype's database's, to Slack too, through the incoming webhook a person adds to `infrared-platform-tokens` as `alerts-slack-webhook` (see "Slack"); with the metrics stack left out, nothing |
 | `.MediaStore` | absent or ``, `both`, `objectStore` | the operator's `INFRARED_MEDIA_STORE`, the Infrared chart's `summaryvideo.store` (infrared-docs-internal ADR 0087 D4 and D7): with `.Stores`, Infrared's API keeps its videos and pictures in SeaweedFS's bucket `media`, which the S3 identity `media` alone reaches and only the API holds, beside `storage-reader`, which lists each bucket for the storage views; media joins the hourly copy and the restore, and the stores' fence admits the API's pods to the S3 gateway (see "The bucket media"). Both values render the same files: the chart and the API tell them apart. The `infrared` Application does not carry it, since the install's values file moves `summaryvideo.store` both ways and a value carried there would win over it. Empty, the chart's `volume`, renders as before the field existed; without `.Stores` it changes nothing; `hack/render` refuses any other value |
 | `.StoresOrgLayout` | absent or `false`, `true` | the Installation's `status.storage.layout` is `org` (infrared-docs-internal ADR 0087 D2, D3): the operator sets it only once a migration between the stores' layouts has copied, verified and deleted every repository's files into the layout, never from the chart's `stores.orgLayout.enabled`, so Zot moves root only after its files. With `.Stores` and `.Registry`, Zot's repositories sit at the bucket's root (`zot-base`'s S3 driver has no `rootdirectory`, and Zot's pods carry an annotation naming the root, so a change of root rolls them), and the platform's own are `platform/images/kpack-builder` and `platform/images/substrate/<name>` (see "The stores' org layout"). The `infrared` Application does not carry it |
 | `.RegistryPaused` | absent or `false`, `true` | the operator's, while a migration between the stores' layouts is in its phases `Pausing`, `Copying` or `Rooting` (ADR 0087 D7): with `.Stores` and `.Registry`, Zot's Application renders `replicaCount: 0`, so no Zot process reads or writes the bucket while its files are copied, verified and deleted, and nothing else changes |
@@ -135,7 +136,7 @@ JSON array (with `-tunnel-id`); `-sign-in-private` (with
 `-tunnel-id`); `-network-policies`; `-registry-pulls` and
 `-stores-security`; `-metrics-storage`; `-media-store`;
 `-stores-org-layout` and `-registry-paused`; `-store-paths` and
-`-stores-migration`; `-tenant-stores`; and `-valkey`.
+`-stores-migration`; `-tenant-stores`; `-valkey`; and `-alerts-slack`.
 
 The zero value of every newer field renders exactly the files the template
 rendered before the field existed, with one exception, decided on 2026-10-06:
@@ -243,7 +244,15 @@ while it is unset (`make verify` checks it). `.MetricsAuth` and
 README alone, and the stack's values beyond the door's as they were;
 `.MetricsAuthIssuer` and `.MetricsAuthAudience` change only the door's users,
 and `hack/render` refuses either without `.MetricsAuth`. The operator leaves
-each out of its data while it is unset (`make verify` checks it). `.MediaStore` changes SeaweedFS's
+each out of its data while it is unset (`make verify` checks it). `.AlertsSlack`
+changes the `victoria-metrics-k8s-stack` Application (Alertmanager's receiver
+`slack`, its two routes, its message and its optional mount, and the
+ExternalSecret that copies the webhook), the store `infrared-platform` (the
+namespace `monitoring` and its comment) and the README; on an install whose
+store renders for nothing else, it renders the store, its wait, its
+kustomization and its Application too, and with the metrics stack left out
+nothing at all. The operator leaves it out of its data while it is false
+(`make verify` checks it). `.MediaStore` changes SeaweedFS's
 Application, its identities, its PreSync hook and its hourly copy, the store
 `infrared-stores` and its Application, the restore's copy, the stores' fence
 and the README, and only with `.Stores`; the `infrared` Application never
@@ -1900,6 +1909,8 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredTemplateConformanceStale` | no conformance run of a template its suite names has passed in 36 hours: `time()` less the operator's `infrared_conformance_last_passed_timestamp_seconds` over 36 hours, by `suite` and `template`, at once, for every suite but `installs` | warning |
 | `InfraredInstallConformanceFailed` | the last run of the suite `installs` (install conformance, infrared-docs-internal ADR 0100: an install backed up, its cluster lost, restored onto another) failed: the operator's `infrared_conformance_last_result` is 0, by `suite` and `template`, at once, until a run passes | warning |
 | `InfraredInstallConformanceStale` | no run of the suite `installs` has passed in 60 hours, since it runs every other day: as `InfraredTemplateConformanceStale`, over 60 hours | warning |
+| `InfraredGrypeCopyStale` | the newest copy of Grype's vulnerability database in the install's registry is more than 36 hours old: `time()` less the operator's `infrared_security_evidence_grype_db_built_timestamp_seconds`, in hours, over 36, by `repository`, at once | warning |
+| `InfraredGrypeCopyMissing` | the copy is on (the operator's `infrared_security_evidence_grype_copy_enabled` is 1) but the operator has read no copy since it started (no `infrared_security_evidence_grype_db_built_timestamp_seconds`), for 30 minutes | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -1912,6 +1923,23 @@ names the suite. Each carries `infrared_investigate: "false"`: its Incident goes
 to a person, and Infrared starts no investigation of it (the owner's answer to
 ADR 0100's question 8, as for failed template runs).
 
+The copy of Grype's database's alerts (workspace TODO 1117) watch what
+evidence Jobs and rescans import: a copy at most 36 hours old (the operator's
+`GrypeCopyMaxAge`), past which each downloads Anchore's whole database, about
+250 MB, itself. Only where the copy is on (the Infrared chart's
+`security.evidence.grypeCopy.enabled`) does the operator write the copy's age,
+and say the copy is on, so neither fires elsewhere;
+`InfraredGrypeCopyMissing` waits 30 minutes, which a start's first look, or a
+turn-on's first copy, takes well inside. Each carries
+`infrared_investigate: "false"` and `infrared_slack: "true"`, and annotations
+beside `summary` and `description`: `since`, `cost` and `action`, which
+vmalert fills from the store's own series when it evaluates the rule (the
+copy's build time, or the operator's start; the evidence Jobs that downloaded
+Anchore's database in the last 24 hours,
+`infrared_security_evidence_grype_db_fallbacks_total`, and with `.Cloud`
+`gcp` their cost at Cloud NAT's $0.045 a GB), and `resolved`. The Incident
+reads `summary` and `description` alone; Slack reads the rest (see "Slack").
+
 The chart's own `ServiceDown` and `TargetDown` fire beside these for the
 stack's components, and take the same route.
 
@@ -1922,6 +1950,52 @@ chart's sync job puts over upstream's): `NodeSystemSaturation` and
 `KubeContainerWaiting` and `KubePodNotReady` on a pod in an org's builds
 namespace (`builds-<org>`) go to the receiver `none`: a failed build's pod
 stays in `Init:Error`, and the Build reports the failure to the org.
+
+### Slack
+
+With `.AlertsSlack` (the operator's `INFRARED_ALERTS_SLACK`, the Infrared
+chart's `observability.alerts.slack.enabled`; workspace TODO 1117),
+Alertmanager sends each of the install's own alerts labelled
+`infrared_slack: "true"` to Slack too, through an incoming webhook, and on to
+the API's platform receiver as before. Two routes follow the receiver `none`'s:
+the first to the receiver `slack`, with `continue` and a `repeat_interval` of
+24h, the second to `infrared-platform` again, since a route that matches takes
+the alert from the root's receiver even with `continue`. Only the copy of
+Grype's database's alerts carry the label today.
+
+The receiver `slack` reads the webhook's URL from
+`/etc/vm/secrets/infrared-alerts-slack/url` at each message (`api_url_file`),
+sends a message when the alert ends too, and builds the message from
+`infrared-slack.tmpl` (`alertmanager.templateFiles`, which the chart puts in
+the ConfigMap `vmalertmanager-victoria-metrics-k8s-stack-extra-tpl` beside its
+own `monzo.tmpl`) so it reads at a glance:
+
+- the color, by severity, and green once the alert ends;
+- the title, the alert's `summary` after `:warning:` (`:rotating_light:` when
+  critical), or once it ends its `resolved` after `:white_check_mark:`; with an
+  `.InfraredHost`, a link to the platform org's Incidents
+  (`https://<InfraredHost>/incidents?org=<OrgName>`), and a button **Open in
+  Infrared** to the same page;
+- the text: *Since*, *What it costs* and *What to do*, from `since`, `cost`
+  and `action`, or `description` where an alert has none of them; and once it
+  ends, *Ended* and the time;
+- a footer naming the install's platform and the alert.
+
+The webhook is the key `alerts-slack-webhook` of the Secret
+`infrared-platform-tokens` in `.InfraredNamespace`, which a person adds (the
+Infrared chart's `platformTokens.alertsSlackWebhook`, or by hand beside its
+`existingSecret`). An ExternalSecret in the stack's `extraObjects` copies it
+into `monitoring/infrared-alerts-slack`, key `url`, through the
+ClusterSecretStore `infrared-platform`, which then admits `monitoring`, and
+renders where nothing else asks for it. VMAlertmanager mounts that Secret as an
+optional volume rather than through `spec.secrets`, whose every Secret the pod
+waits for: a webhook not yet made stops no alert, and only the Slack message
+fails (`alertmanager_notifications_failed_total{integration="slack"}`). The key
+goes in before `.AlertsSlack` is turned on: until it exists, the ExternalSecret
+reports `SecretSyncedError`, which Argo CD reads as Degraded, so the stack's
+sync fails until the key is there and the stack is synced again.
+Alertmanager reaches Slack through the cluster's own egress; no policy here
+limits it.
 
 ### VMSingle's limits
 

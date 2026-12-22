@@ -915,6 +915,7 @@ for v in "${variants[@]}"; do
     want_rules="InfraredAPIDown:critical InfraredOperatorDown:critical InfraredOperatorReconcileErrors:warning InfraredMetricsStoreDown:critical"
     want_rules="$want_rules InfraredConformanceRunStuck:warning InfraredTemplateConformanceStale:warning"
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
+    want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
     [ -n "$tele_url" ] && want_rules="$want_rules InfraredTelemetryWritesFailing:warning"
     if [ "$(jq -r '[.spec.groups[0].rules[] | .alert + ":" + .labels.severity] | join(" ")' <<<"$vmrule_json")" = "$want_rules" ] \
       && jq -e '[.spec.groups[0].rules[] | select(.labels.infrared_platform != "true" or has("labels") and (.labels | has("infrared_product")))] | length == 0' <<<"$vmrule_json" >/dev/null \
@@ -952,11 +953,40 @@ for v in "${variants[@]}"; do
       && jq -e 'all(.[]; (has("for") | not) and (.expr | contains("absent") | not) and .labels.infrared_investigate == "false"
           and (.annotations.summary | contains("{{ `{{ $labels.template }}` }}"))
           and (.annotations.description | contains("{{ `{{ $labels.suite }}` }}")))' <<<"$conformance_rules" >/dev/null \
-      && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 4' <<<"$vmrule_json" >/dev/null \
+      && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 6' <<<"$vmrule_json" >/dev/null \
       && [ -n "$stuck_after" ] && [ $((12 + 90 * 60 + stuck_after)) -le $((121 * 60)) ]; then
       ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs, and for installs a failed last run and no pass in 60 hours; each not investigated; a series no run has written alerts nothing"
     else
       bad "$variant: the conformance runs' alerts are wrong: $conformance_rules"
+    fi
+    # The copy of Grype's database (workspace TODO 1117; README "An install's
+    # own alerts"): stale at once, by repository, once the newest copy is more
+    # than 36 hours old, the value its age in hours; missing for 30 minutes,
+    # while the copy is on and the operator has read no copy since it started.
+    # Neither has absent(), so an install whose copy is off, where the
+    # operator writes no copy's age and says the copy is off, alerts nothing.
+    # Each is a warning, not investigated, and labelled for Slack, with since,
+    # cost, action and resolved beside summary and description; since and
+    # cost read the store on this install's own platform, and only on Google
+    # Cloud does cost name Cloud NAT's price.
+    want_gstale="(time() - max by (repository) (infrared_security_evidence_grype_db_built_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\"})) / 3600 > 36"
+    want_gmissing="max(infrared_security_evidence_grype_copy_enabled{job=\"infrared-operator\", platform=\"$want_platform\"}) > 0 unless on () max(infrared_security_evidence_grype_db_built_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\"})"
+    grype_rules="$(jq -c '[.spec.groups[0].rules[] | select(.alert | startswith("InfraredGrypeCopy"))]' <<<"$vmrule_json")"
+    grype_gcp=false
+    [ -n "$data_file" ] && [ "$(jq -r '.Cloud // ""' "$data_file")" = gcp ] && grype_gcp=true
+    grep -q -- '-cloud gcp' <<<"${extra:-}" && grype_gcp=true
+    if [ "$(jq -r '[.[] | .alert + " " + .expr + " " + (.for // "-")] | join("\n")' <<<"$grype_rules")" \
+        = "InfraredGrypeCopyStale $want_gstale -"$'\n'"InfraredGrypeCopyMissing $want_gmissing 30m" ] \
+      && jq -e 'all(.[]; .labels.severity == "warning" and .labels.infrared_investigate == "false" and .labels.infrared_slack == "true"
+          and (.annotations | keys) == ["action", "cost", "description", "resolved", "since", "summary"]
+          and (.expr | contains("absent") | not))' <<<"$grype_rules" >/dev/null \
+      && jq -e --arg p "$want_platform" 'all(.[]; (.annotations.since + .annotations.cost) | contains("platform=\\\"" + $p + "\\\"")
+          and (split("platform=\\\"")[1:] | all(startswith($p + "\\\""))))' <<<"$grype_rules" >/dev/null \
+      && jq -e '.[0].annotations.summary | contains("{{ `{{ printf \"%.0f\" $value }}` }} hours old")' <<<"$grype_rules" >/dev/null \
+      && jq -e --argjson gcp "$grype_gcp" 'all(.[]; (.annotations.cost | contains("Cloud NAT")) == $gcp)' <<<"$grype_rules" >/dev/null; then
+      ok "$variant: the copy of Grype's database alerts stale over 36 hours at once and missing for 30 minutes, on platform $want_platform, each not investigated and labelled for Slack$([ "$grype_gcp" = true ] && echo ", its cost at Cloud NAT's price")"
+    else
+      bad "$variant: the copy of Grype's database's alerts are wrong: $grype_rules"
     fi
     installs_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .data[\"infrared-installs.json\"]")"
     if [ "$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .metadata.namespace + \" \" + .metadata.labels.grafana_dashboard")" = "monitoring 1" ] \
@@ -4874,6 +4904,78 @@ for args in "-metrics-auth clients" "-metrics-auth off" "-metrics-auth-issuer $d
   rm -rf "$work/door-refused"
 done
 
+# --- Slack -------------------------------------------------------------------------
+# AlertsSlack (workspace TODO 1117; README "Slack"): on k3s, where nothing else
+# asks for the platform's tokens, it changes the stack's Application, the
+# store, its wait, its kustomization, its Application and the README; on a
+# gateway edge, whose store renders anyway, the stack's Application, the store
+# and the README; with the metrics stack left out, nothing. Alertmanager: the
+# receiver slack reads the webhook's file, sends resolved messages and builds
+# them from infrared-slack.tmpl, with the link and the button to the platform
+# org's Incidents only where there is an InfraredHost; two routes after none's,
+# to slack with continue and a day's repeat, then to infrared-platform again;
+# the webhook's Secret mounted optional, and spec.secrets as before. The
+# ExternalSecret copies alerts-slack-webhook into monitoring/infrared-alerts-slack
+# through the store, which admits monitoring.
+render_again k3s "$work/alerts-slack" -alerts-slack >/dev/null
+render_again gateway "$work/alerts-slack-gw" -alerts-slack >/dev/null
+render_again k3s "$work/alerts-slack-novm-base" -disabled '["victoria-metrics-k8s-stack"]' >/dev/null
+render_again k3s "$work/alerts-slack-novm" -disabled '["victoria-metrics-k8s-stack"]' -alerts-slack >/dev/null
+slack_want() { printf '%s\n' "$@" | sort | tr '\n' ' ' | sed 's/ $//'; }
+for pair in "k3s alerts-slack demo" "gateway alerts-slack-gw demo-gw" "alerts-slack-novm-base alerts-slack-novm -"; do
+  read -r base variant cluster <<<"$pair"
+  changed="$(door_changed "$work/$base" "$work/$variant")"
+  case "$variant" in
+    alerts-slack) want="$(slack_want README.md components/platform-tokens/kustomization.yaml components/platform-tokens/store.yaml \
+      components/platform-tokens/wait.yaml "registry/clusters/$cluster/components/platform-tokens.yaml" \
+      "registry/clusters/$cluster/components/victoria-metrics-k8s-stack.yaml")" ;;
+    alerts-slack-gw) want="$(slack_want README.md components/platform-tokens/store.yaml \
+      "registry/clusters/$cluster/components/victoria-metrics-k8s-stack.yaml")" ;;
+    *) want="" ;;
+  esac
+  [ "$changed" = "$want" ] && ok "Slack ($variant): only '${want:-nothing}' change" \
+    || bad "Slack ($variant): changed '$changed', want '$want'"
+done
+# slack_q <dir> <cluster> <jq expression over Alertmanager's values>: one line of JSON.
+slack_q() {
+  yq -o json -I0 '.spec.source.helm.valuesObject.alertmanager' "$1/registry/clusters/$2/components/victoria-metrics-k8s-stack.yaml" | jq -c "$3"
+}
+gw_incidents="https://$gw_host/incidents?org=demo-org"
+want_slack_routes='["none","none","none","none","none","none","slack infrared_slack=\"true\" continue=true repeat=24h","infrared-platform infrared_slack=\"true\" continue=false repeat=-"]'
+got_slack_routes="$(slack_q "$work/alerts-slack-gw" demo-gw '[.config.route.routes[] | .receiver + (if .receiver == "none" then "" else " " + (.matchers | join(",")) + " continue=" + ((.continue // false) | tostring) + " repeat=" + (.repeat_interval // "-") end)]')"
+want_slack_rcv="$(jq -cn --arg u "$gw_incidents" '{"names":["infrared-platform","none","slack"],"file":"/etc/vm/secrets/infrared-alerts-slack/url","resolved":true,"username":"Infrared",
+  "color":"{{ template \"infrared.slack.color\" . }}","title":"{{ template \"infrared.slack.title\" . }}","text":"{{ template \"infrared.slack.text\" . }}",
+  "fallback":"{{ template \"infrared.slack.fallback\" . }}","footer":"Infrared on demo-gw | {{ .CommonLabels.alertname }}","link":$u,"actions":[{"type":"button","text":"Open in Infrared","url":$u}]}')"
+got_slack_rcv="$(slack_q "$work/alerts-slack-gw" demo-gw '.config.receivers as $r | ($r[] | select(.name == "slack") | .slack_configs[0]) as $s | {"names": [$r[].name], "file": $s.api_url_file, "resolved": $s.send_resolved, "username": $s.username, "color": $s.color, "title": $s.title, "text": $s.text, "fallback": $s.fallback, "footer": $s.footer, "link": $s.title_link, "actions": $s.actions}')"
+want_slack_spec='{"secrets":["infrared-alert-webhook"],"volumes":[{"name":"infrared-alerts-slack","secret":{"secretName":"infrared-alerts-slack","optional":true}}],"volumeMounts":[{"name":"infrared-alerts-slack","mountPath":"/etc/vm/secrets/infrared-alerts-slack","readOnly":true}]}'
+got_slack_spec="$(slack_q "$work/alerts-slack-gw" demo-gw '.spec | {"secrets": .secrets, "volumes": .volumes, "volumeMounts": .volumeMounts}')"
+slack_tmpl="$(slack_q "$work/alerts-slack-gw" demo-gw '.templateFiles["infrared-slack.tmpl"]' | jq -r .)"
+if [ "$got_slack_routes" = "$want_slack_routes" ] && [ "$got_slack_rcv" = "$want_slack_rcv" ] && [ "$got_slack_spec" = "$want_slack_spec" ] \
+  && [ "$(slack_q "$work/alerts-slack-gw" demo-gw '.templateFiles | keys')" = '["infrared-slack.tmpl"]' ] \
+  && [ "$(grep -o '{{ define "infrared\.slack\.[a-z]*" }}' <<<"$slack_tmpl" | tr '\n' ' ')" \
+    = '{{ define "infrared.slack.color" }} {{ define "infrared.slack.title" }} {{ define "infrared.slack.text" }} {{ define "infrared.slack.fallback" }} ' ] \
+  && grep -qF '*Since:* {{ . }}' <<<"$slack_tmpl" && grep -qF '*What it costs:* {{ . }}' <<<"$slack_tmpl" && grep -qF '*What to do:* {{ . }}' <<<"$slack_tmpl" \
+  && [ "$(slack_q "$work/alerts-slack" demo '.config.receivers[] | select(.name == "slack") | .slack_configs[0] | [has("title_link"), has("actions")]')" = '[false,false]' ]; then
+  ok "Slack: the receiver slack from the webhook's file with its own message, linked to the platform org's Incidents with an InfraredHost alone; its two routes after none's; the webhook's Secret mounted optional"
+else
+  bad "Slack: routes $got_slack_routes, want $want_slack_routes; receiver $got_slack_rcv, want $want_slack_rcv; spec $got_slack_spec, want $want_slack_spec"
+fi
+want_slack_es='{"name":"infrared-alerts-slack","namespace":"monitoring","store":"ClusterSecretStore/infrared-platform","target":"infrared-alerts-slack Owner Retain","data":[{"secretKey":"url","remoteRef":{"key":"infrared-platform-tokens","property":"alerts-slack-webhook"}}]}'
+got_slack_es="$(yq -o json -I0 '[.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "ExternalSecret")]' \
+  "$work/alerts-slack-gw/registry/clusters/demo-gw/components/victoria-metrics-k8s-stack.yaml" \
+  | jq -c '.[] | {"name": .metadata.name, "namespace": .metadata.namespace, "store": (.spec.secretStoreRef.kind + "/" + .spec.secretStoreRef.name),
+      "target": (.spec.target.name + " " + .spec.target.creationPolicy + " " + .spec.target.deletionPolicy), "data": .spec.data}')"
+# store_ns <dir>: the namespaces the store infrared-platform admits, one line of JSON.
+store_ns() { yq -o json -I0 'select(.kind == "ClusterSecretStore") | .spec.conditions[0].namespaces' "$1/components/platform-tokens/store.yaml"; }
+if [ "$got_slack_es" = "$want_slack_es" ] && [ "$(store_ns "$work/alerts-slack")" = '["monitoring"]' ] \
+  && jq -e 'index("monitoring") != null' <<<"$(store_ns "$work/alerts-slack-gw")" >/dev/null \
+  && jq -e 'index("monitoring") == null' <<<"$(store_ns "$work/gateway")" >/dev/null \
+  && [ "$(jq -c 'del(.[] | select(. == "monitoring"))' <<<"$(store_ns "$work/alerts-slack-gw")")" = "$(store_ns "$work/gateway")" ]; then
+  ok "Slack: the ExternalSecret copies alerts-slack-webhook into monitoring/infrared-alerts-slack, key url, through the store, which admits monitoring with Slack alone"
+else
+  bad "Slack: the ExternalSecret is $got_slack_es, want $want_slack_es, or the store's namespaces are wrong"
+fi
+
 # --- The telemetry plane: what a Mac's vmagent keeps, and how often it scrapes ---
 # (localred findings O7 and T3). The vmagent of the telemetry variant keeps, of
 # the operator's and the API's registries and of its own, the series the Fleet
@@ -4986,22 +5088,24 @@ fi
 # With a telemetry URL and without one, the same Data otherwise (ADR 0069 T8):
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
-# selectors) and the writes-failing rule alone. Text
-# first, comments aside: the 14 lines that go are the label, the eight
-# rules' expressions and the five lines of infrared-kubernetes's KubeJobFailed
-# that name the platform; then the values as JSON with those taken out or put
-# back, equal.
+# selectors and the store queries of their Slack text) and the
+# writes-failing rule alone. Text first, comments aside: the 23 lines that go
+# are the label, the ten rules' expressions, the seven lines of the copy of
+# Grype's database's since and cost that query the store, and the five lines
+# of infrared-kubernetes's KubeJobFailed that name the platform; then the
+# values as JSON with those taken out or put back, equal.
 "$work/render" -out "$work/plane-on" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/telemetry-metrics.json" >/dev/null
 "$work/render" -out "$work/plane-off" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/stores.json" >/dev/null
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 14 ] \
-  && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*)$' <<<"$plane_gone")" = 0 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 23 ] \
+  && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query ".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
           | .extraObjects |= map(if .kind == "VMRule" and .metadata.name == "infrared-platform"
-              then .spec.groups[0].rules |= (map(select(.alert != "InfraredTelemetryWritesFailing")) | map(.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\"")))
+              then .spec.groups[0].rules |= (map(select(.alert != "InfraredTelemetryWritesFailing")) | map(.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
+                | map(if .annotations then .annotations |= map_values(gsub("platform=\\\\\"demo-mac\\\\\""; "platform=\\\"demo-pn\\\"")) else . end))
               elif .kind == "VMRule" and .metadata.name == "infrared-kubernetes"
               then .spec.groups[0].rules |= map(.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
               else . end)')" = "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-off/$plane_app" | jq -c -S .)" ] \
@@ -5216,12 +5320,17 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
     # Six summaries name a label (a reconcile's controller, the four
-    # conformance alerts' template, the writes' URL) and four descriptions the
-    # conformance alerts' suite, each as vmalert reads it, the escape gone.
+    # conformance alerts' template, the writes' URL) and five descriptions
+    # (the four conformance alerts' suite, the copy of Grype's database's
+    # repository), each as vmalert reads it, the escape gone. Only the copy's
+    # two actions, Slack's text, hold backticks: their commands, as Slack's
+    # code, with no escape left.
     [ "$(yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-platform") | .spec.groups[0].rules' "$work/vmks-plane.yaml" \
         | jq -r '[([.[].annotations.summary | select(contains("{{ $labels."))] | length),
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
-            ([.[] | (.annotations // {})[] | select(contains("`"))] | length)] | map(tostring) | join(" ")')" = "6 4 0" ] \
+            ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
+            ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "6 5 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \
@@ -5296,6 +5405,45 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
       && ok "node-exporter behind its proxy: node-exporter on the loopback, the proxy by digest on 9100, scraped over HTTPS with a token" \
       || bad "node-exporter behind its proxy: the chart's DaemonSet or scrape is wrong"
   fi
+  # Slack through the chart (variant alerts-slack-gw; README "Slack"): the
+  # VMAlertmanager reads infrared-slack.tmpl from the chart's ConfigMap of extra
+  # templates beside monzo.tmpl, its text as in the values, and mounts the
+  # webhook's Secret, optional, with spec.secrets as before; Alertmanager's
+  # config, which the chart writes as it is, holds the receiver slack; the
+  # ExternalSecret comes through tpl. The copy of Grype's database's rules come
+  # through tpl as vmalert's own templates, no Helm escape left, on the gateway
+  # and on Google Cloud (gcs-gke), and only there is the cost at Cloud NAT's price.
+  yq '.spec.source.helm.valuesObject' "$work/alerts-slack-gw/registry/clusters/demo-gw/components/victoria-metrics-k8s-stack.yaml" >"$work/vmks-slack-values.yaml"
+  if helm template victoria-metrics-k8s-stack "$work/vmks-chart/victoria-metrics-k8s-stack" -n monitoring \
+      -f "$work/vmks-slack-values.yaml" >"$work/vmks-slack.yaml" 2>"$work/vmks-slack.err"; then
+    vs="$work/vmks-slack.yaml"
+    slack_am="$(yq -N -r 'select(.kind == "Secret" and .metadata.name == "vmalertmanager-victoria-metrics-k8s-stack") | .stringData["alertmanager.yaml"]' "$vs")"
+    want_slack_am='["/etc/vm/secrets/infrared-alerts-slack/url","{{ template \"infrared.slack.title\" . }}","Infrared on demo-gw | {{ .CommonLabels.alertname }}"]'
+    if [ "$(one_doc "$vs" VMAlertmanager victoria-metrics-k8s-stack | yq -o json -I0 '.spec | [.templates, .secrets, .volumes, .volumeMounts]')" \
+        = '[[{"key":"monzo.tmpl","name":"vmalertmanager-victoria-metrics-k8s-stack-monzo-tpl"},{"key":"infrared-slack.tmpl","name":"vmalertmanager-victoria-metrics-k8s-stack-extra-tpl"}],["infrared-alert-webhook"],[{"name":"infrared-alerts-slack","secret":{"optional":true,"secretName":"infrared-alerts-slack"}}],[{"mountPath":"/etc/vm/secrets/infrared-alerts-slack","name":"infrared-alerts-slack","readOnly":true}]]' ] \
+      && [ "$(yq -N -r 'select(.kind == "ConfigMap" and .metadata.name == "vmalertmanager-victoria-metrics-k8s-stack-extra-tpl") | .data["infrared-slack.tmpl"]' "$vs")" = "$slack_tmpl" ] \
+      && [ "$(yq -o json -I0 '[.receivers[] | select(.name == "slack") | .slack_configs[0] | (.api_url_file, .title, .footer)]' <<<"$slack_am")" = "$want_slack_am" ] \
+      && [ "$(one_doc "$vs" ExternalSecret infrared-alerts-slack | yq -o json -I0 '[.metadata.namespace, .spec.data]')" \
+        = '["monitoring",[{"remoteRef":{"key":"infrared-platform-tokens","property":"alerts-slack-webhook"},"secretKey":"url"}]]' ]; then
+      ok "Slack through the chart: the VMAlertmanager reads infrared-slack.tmpl beside monzo.tmpl and mounts the webhook's Secret, optional; Alertmanager's config holds the receiver slack; the ExternalSecret comes through"
+    else
+      bad "Slack through the chart: the VMAlertmanager, its template, Alertmanager's config or the ExternalSecret is wrong: $(one_doc "$vs" VMAlertmanager victoria-metrics-k8s-stack | yq -o json -I0 '.spec | [.templates, .volumes]')"
+    fi
+  else
+    bad "Slack: helm template victoria-metrics-k8s-stack $vmks_version: $(head -c 300 "$work/vmks-slack.err")"
+  fi
+  for v in vmks:false vmks-gke:true; do
+    grype_tpl="$(yq ea -N -o json -I0 '[select(.kind == "VMRule" and .metadata.name == "infrared-platform") | .spec.groups[0].rules[] | select(.alert | test("^InfraredGrypeCopy"))]' "$work/${v%%:*}.yaml")"
+    if [ "$(jq -r '[.[].alert] | join(" ")' <<<"$grype_tpl")" = "InfraredGrypeCopyStale InfraredGrypeCopyMissing" ] \
+      && jq -e 'all(.[]; [.annotations[]] | all(contains("{{ `") or contains("` }}") | not))' <<<"$grype_tpl" >/dev/null \
+      && jq -e '.[0].annotations.summary | contains("is {{ printf \"%.0f\" $value }} hours old")' <<<"$grype_tpl" >/dev/null \
+      && jq -e 'all(.[]; (.annotations.since | startswith("{{ with query \"max(")) and (.annotations.cost | startswith("{{ with query \"sum(increase(")))' <<<"$grype_tpl" >/dev/null \
+      && jq -e --argjson gcp "${v#*:}" 'all(.[]; (.annotations.cost | contains("Cloud NAT")) == $gcp)' <<<"$grype_tpl" >/dev/null; then
+      ok "${v%%:*}: the copy of Grype's database's rules come through the chart's tpl as vmalert's templates$([ "${v#*:}" = true ] && echo ", the cost at Cloud NAT's price")"
+    else
+      bad "${v%%:*}: the copy of Grype's database's rules are wrong after tpl: $grype_tpl"
+    fi
+  done
 else
   echo "skip: victoria-metrics-k8s-stack $vmks_version could not be fetched; its render is not checked"
 fi
