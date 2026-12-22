@@ -334,6 +334,24 @@ spec:
             # at /etc/vm/secrets/<name>/; the pod waits for it.
             secrets:
               - infrared-alert-webhook
+[[- if .AlertsSlack ]]
+            # Slack's incoming webhook for the receiver slack (config, below;
+            # README "Slack"): the Secret monitoring/infrared-alerts-slack, key
+            # url, which the ExternalSecret below copies from the platform's
+            # tokens. Not among secrets, whose every Secret the pod waits for:
+            # optional, so a webhook not yet made stops no alert. Alertmanager
+            # reads the file at each message, and without it fails that
+            # message alone.
+            volumes:
+              - name: infrared-alerts-slack
+                secret:
+                  secretName: infrared-alerts-slack
+                  optional: true
+            volumeMounts:
+              - name: infrared-alerts-slack
+                mountPath: /etc/vm/secrets/infrared-alerts-slack
+                readOnly: true
+[[- end ]]
           # The root route (infrared-docs-internal ADR 0069 T9; workspace TODO
           # 429). Each org's alerts take the org's own route first: the
           # VMAlertmanagerConfig the operator writes in the org's namespace,
@@ -421,6 +439,22 @@ spec:
                   matchers:
                     - alertname="ScrapePoolHasNoTargets"
                     - scrape_job=~"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*"
+[[- if .AlertsSlack ]]
+                # Slack (README "Slack"; workspace TODO 1117): an alert labelled
+                # infrared_slack, as the copy of Grype's database's are, goes to
+                # the receiver slack, again once a day while it stands, and on to
+                # the API's platform receiver as before. A route that matches
+                # takes the alert from the root's receiver even with continue,
+                # so the second route names that receiver again.
+                - receiver: slack
+                  matchers:
+                    - infrared_slack="true"
+                  continue: true
+                  repeat_interval: 24h
+                - receiver: infrared-platform
+                  matchers:
+                    - infrared_slack="true"
+[[- end ]]
             # One cause, one Incident (workspace TODO 1045). A target vmagent
             # cannot scrape fires TargetDown, and with it vmagent's own
             # TooManyScrapeErrors and TooManyLogs (each failed scrape is a
@@ -453,6 +487,52 @@ spec:
                         type: Bearer
                         credentials_file: /etc/vm/secrets/infrared-alert-webhook/token
               - name: none
+[[- if .AlertsSlack ]]
+              # Slack's incoming webhook, its URL read from the file at each
+              # message (spec.volumes, above), and the message from
+              # infrared-slack.tmpl (templateFiles, below).
+              - name: slack
+                slack_configs:
+                  - api_url_file: /etc/vm/secrets/infrared-alerts-slack/url
+                    send_resolved: true
+                    # A webhook of a Slack app posts as the app, whatever this
+                    # says; an older one posts as Infrared.
+                    username: Infrared
+                    color: '{{ template "infrared.slack.color" . }}'
+                    title: '{{ template "infrared.slack.title" . }}'
+[[- if .InfraredHost ]]
+                    title_link: https://[[ .InfraredHost ]]/incidents?org=[[ .OrgName ]]
+[[- end ]]
+                    text: '{{ template "infrared.slack.text" . }}'
+                    fallback: '{{ template "infrared.slack.fallback" . }}'
+                    footer: 'Infrared on [[ $platform ]] | {{ .CommonLabels.alertname }}'
+[[- if .InfraredHost ]]
+                    actions:
+                      - type: button
+                        text: Open in Infrared
+                        url: https://[[ .InfraredHost ]]/incidents?org=[[ .OrgName ]]
+[[- end ]]
+          # The Slack message (README "Slack"), read at a glance: what is wrong,
+          # since when, what it costs and what to do, from each alert's
+          # annotations. The chart puts it in the ConfigMap
+          # vmalertmanager-victoria-metrics-k8s-stack-extra-tpl, beside its own
+          # monzo.tmpl, and the config reads every template under
+          # /etc/vm/templates/.
+          templateFiles:
+            infrared-slack.tmpl: |-
+              {{/* The receiver slack's message. Each alert says what is wrong in
+              its annotation summary, and since when, what it costs and what to
+              do in since, cost and action, or all three in description; and,
+              once it ends, what holds again in resolved. */}}
+              {{ define "infrared.slack.color" }}{{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}danger{{ else }}warning{{ end }}{{ else }}good{{ end }}{{ end }}
+              {{ define "infrared.slack.title" }}{{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}:rotating_light:{{ else }}:warning:{{ end }} {{ (index .Alerts.Firing 0).Annotations.summary }}{{ else }}:white_check_mark: {{ with (index .Alerts.Resolved 0).Annotations.resolved }}{{ . }}{{ else }}Resolved: {{ (index .Alerts.Resolved 0).Annotations.summary }}{{ end }}{{ end }}{{ end }}
+              {{ define "infrared.slack.text" }}{{ range .Alerts.Firing }}{{ with .Annotations.since }}*Since:* {{ . }}
+              {{ end }}{{ with .Annotations.cost }}*What it costs:* {{ . }}
+              {{ end }}{{ with .Annotations.action }}*What to do:* {{ . }}{{ else }}{{ .Annotations.description }}{{ end }}
+              {{ end }}{{ range .Alerts.Resolved }}*Ended:* {{ .EndsAt.UTC.Format "Mon 2 Jan 15:04 UTC" }}
+              {{ end }}{{ end }}
+              {{ define "infrared.slack.fallback" }}{{ if eq .Status "firing" }}Firing: {{ (index .Alerts.Firing 0).Annotations.summary }}{{ else }}Resolved: {{ with (index .Alerts.Resolved 0).Annotations.resolved }}{{ . }}{{ else }}{{ (index .Alerts.Resolved 0).Annotations.summary }}{{ end }}{{ end }}{{ end }}
+[[- end ]]
 [[- if .MetricsAuth ]]
         # The metrics' door (README "The metrics' door"; infrared-docs-internal
         # docs/home-defense.md, step 5): vmauth, which the VictoriaMetrics
@@ -1444,14 +1524,17 @@ spec:
           # rollout takes a few minutes, a component really down stays down), the
           # operator failing reconciles for 15 minutes, the store's own target
           # down, a conformance run more than 30 minutes past its time limit or a
-          # template no conformance run has passed in 36 hours[[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
+          # template no conformance run has passed in 36 hours, the copy of
+          # Grype's database more than 36 hours old or, while it is on, none[[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
           # VMSingle's own) refused for 15 minutes[[ end ]]. The operator writes the
           # conformance series only once a run has (workspace TODO 832: a run stood
           # in its deletion for a day before anyone saw), so an install with no
-          # conformance suite alerts nothing of them. Each carries severity and
+          # conformance suite alerts nothing of them, and the copy's only while
+          # the copy is on. Each carries severity and
           # infrared_platform, as the metrics' copy's alerts do, and no
           # infrared_product, so the root route above takes it to the API's
-          # platform receiver. The platform label keeps every rule to this
+          # platform receiver[[ if .AlertsSlack ]], and the copy's, labelled
+          # infrared_slack, to Slack too[[ end ]]. The platform label keeps every rule to this
           # install's own series: on the plane, VMSingle holds every install's.
           # The chart's own ServiceDown and TargetDown rules fire beside these
           # for the stack's components, and take the same route.
@@ -1532,6 +1615,98 @@ spec:
                       annotations:
                         summary: "No install conformance run of {{ `{{ $labels.template }}` }} has passed in 60 hours."
                         description: "Suite {{ `{{ $labels.suite }}` }}, which runs every other day. Its runs fail, are refused by the monthly cap, are skipped while one still goes, or are suspended: read the suite on the Clusters page. The alert ends when a run passes."
+                    # The copy of Grype's vulnerability database (workspace TODO
+                    # 1117; README "An install's own alerts"): evidence Jobs and
+                    # rescans import it only while it is at most 36 hours old,
+                    # and download Anchore's whole database, about 250 MB each,
+                    # otherwise. Stale: the newest copy is older, at once, by
+                    # repository; its value is the copy's age in hours. Missing:
+                    # the copy is on but the operator has read no copy since it
+                    # started, for 30 minutes, which a start's first look, or a
+                    # turn-on's first copy, takes well inside. Neither fires
+                    # where the copy is off: there the operator writes no
+                    # copy's age, and says the copy is off (0).
+                    # infrared_slack takes each to Slack too, where the install
+                    # turns Slack on; since, cost, action and resolved are the
+                    # Slack message's (infrared-slack.tmpl), and the Incident
+                    # reads summary and description alone.
+                    - alert: InfraredGrypeCopyStale
+                      expr: (time() - max by (repository) (infrared_security_evidence_grype_db_built_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]"})) / 3600 > 36
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                        infrared_investigate: "false"
+                        infrared_slack: "true"
+                      annotations:
+                        summary: >-
+                          The copy of Grype's vulnerability database is {{ `{{ printf "%.0f" $value }}` }} hours old:
+                          evidence scans download Anchore's instead.
+                        description: >-
+                          Repository {{ `{{ $labels.repository }}` }} in the install's registry. Evidence Jobs and
+                          rescans import the newest copy only while it is at most 36 hours old; past that, each
+                          downloads Anchore's whole database, about 250 MB, itself. The copier copies Anchore's
+                          newest each day from 07:30 UTC, and after a failure tries again within the hour: its
+                          Warning Events SecurityEvidenceGrypeCopyFailed on the Installation, and the operator's log
+                          lines from security-evidence-grype-copy, say why. When Anchore's listing,
+                          https://grype.anchore.io/databases/v6/latest.json, names a database built more than a day
+                          ago, Anchore is late. The alert ends when a newer copy lands.
+                        since: >-
+                          {{ `{{ with query "max(infrared_security_evidence_grype_db_built_timestamp_seconds{job=\"infrared-operator\", platform=\"[[ $platform ]]\"}) + 36 * 3600" }}{{ . | first | value | formatTime "Mon 2 Jan 15:04 UTC" }}{{ end }}` }},
+                          36 hours after Anchore built the newest copy
+                          ({{ `{{ with query "max(infrared_security_evidence_grype_db_built_timestamp_seconds{job=\"infrared-operator\", platform=\"[[ $platform ]]\"})" }}{{ . | first | value | formatTime "Mon 2 Jan 15:04 UTC" }}{{ end }}` }})
+                        cost: >-
+                          {{ `{{ with query "sum(increase(infrared_security_evidence_grype_db_fallbacks_total{job=\"infrared-operator\", platform=\"[[ $platform ]]\"}[24h])) > 0" }}{{ . | first | value | printf "%.0f" }}` }}
+                          evidence scans downloaded Anchore's database in the last 24 hours, about
+                          {{ `{{ with query "sum(increase(infrared_security_evidence_grype_db_fallbacks_total{job=\"infrared-operator\", platform=\"[[ $platform ]]\"}[24h])) * 0.25" }}{{ . | first | value | printf "%.1f" }}{{ end }}` }}
+                          GB[[ if eq .Cloud "gcp" ]] through Cloud NAT, about
+                          ${{ `{{ with query "sum(increase(infrared_security_evidence_grype_db_fallbacks_total{job=\"infrared-operator\", platform=\"[[ $platform ]]\"}[24h])) * 0.25 * 0.045" }}{{ . | first | value | printf "%.2f" }}{{ end }}` }}
+                          at $0.045 a GB[[ end ]]. Each further scan downloads about 250 MB.{{ `{{ else }}` }}No evidence
+                          scan has downloaded Anchore's database in the last 24 hours; each that runs downloads about
+                          250 MB[[ if eq .Cloud "gcp" ]] through Cloud NAT, about $0.01[[ end ]].{{ `{{ end }}` }}
+                        action: >-
+                          Usually nothing: the copier tries again within the hour, and this ends when a newer copy
+                          lands. If <https://grype.anchore.io/databases/v6/latest.json|Anchore's listing> names a
+                          database built more than a day ago, Anchore is late. If not, read why the copy failed:
+                          `kubectl get events -A --field-selector reason=SecurityEvidenceGrypeCopyFailed` and
+                          `kubectl -n [[ .InfraredNamespace ]] logs deploy/infrared-operator | grep security-evidence-grype-copy`.
+                        resolved: "The copy of Grype's vulnerability database is fresh again: evidence scans import it."
+                    - alert: InfraredGrypeCopyMissing
+                      expr: max(infrared_security_evidence_grype_copy_enabled{job="infrared-operator", platform="[[ $platform ]]"}) > 0 unless on () max(infrared_security_evidence_grype_db_built_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]"})
+                      for: 30m
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                        infrared_investigate: "false"
+                        infrared_slack: "true"
+                      annotations:
+                        summary: "The install holds no copy of Grype's vulnerability database: evidence scans download Anchore's instead."
+                        description: >-
+                          The copy is on (the Infrared chart's security.evidence.grypeCopy.enabled), but for 30
+                          minutes Infrared's operator has read no copy in the install's registry since it started,
+                          nor made one: every evidence Job and rescan downloads Anchore's whole database, about
+                          250 MB, itself. After a failure the copier tries again within the hour: its Warning Events
+                          SecurityEvidenceGrypeCopyFailed on the Installation, and the operator's log lines from
+                          security-evidence-grype-copy, say why. The alert ends when the copier reads or makes a copy.
+                        since: >-
+                          {{ `{{ with query "max(process_start_time_seconds{job=\"infrared-operator\", platform=\"[[ $platform ]]\"})" }}{{ . | first | value | formatTime "Mon 2 Jan 15:04 UTC" }}{{ end }}` }},
+                          when Infrared's operator started: it has read no copy since
+                        cost: >-
+                          {{ `{{ with query "sum(increase(infrared_security_evidence_grype_db_fallbacks_total{job=\"infrared-operator\", platform=\"[[ $platform ]]\"}[24h])) > 0" }}{{ . | first | value | printf "%.0f" }}` }}
+                          evidence scans downloaded Anchore's database in the last 24 hours, about
+                          {{ `{{ with query "sum(increase(infrared_security_evidence_grype_db_fallbacks_total{job=\"infrared-operator\", platform=\"[[ $platform ]]\"}[24h])) * 0.25" }}{{ . | first | value | printf "%.1f" }}{{ end }}` }}
+                          GB[[ if eq .Cloud "gcp" ]] through Cloud NAT, about
+                          ${{ `{{ with query "sum(increase(infrared_security_evidence_grype_db_fallbacks_total{job=\"infrared-operator\", platform=\"[[ $platform ]]\"}[24h])) * 0.25 * 0.045" }}{{ . | first | value | printf "%.2f" }}{{ end }}` }}
+                          at $0.045 a GB[[ end ]]. Each further scan downloads about 250 MB.{{ `{{ else }}` }}No evidence
+                          scan has downloaded Anchore's database in the last 24 hours; each that runs downloads about
+                          250 MB[[ if eq .Cloud "gcp" ]] through Cloud NAT, about $0.01[[ end ]].{{ `{{ end }}` }}
+                        action: >-
+                          Read why the copy failed: `kubectl get events -A --field-selector
+                          reason=SecurityEvidenceGrypeCopyFailed` and `kubectl -n [[ .InfraredNamespace ]] logs
+                          deploy/infrared-operator | grep security-evidence-grype-copy`. The copier needs the
+                          install's registry, the operator's login to it and
+                          <https://grype.anchore.io/databases/v6/latest.json|Anchore's listing>; it tries again within
+                          the hour, and this ends when it reads or makes a copy.
+                        resolved: "The install holds a copy of Grype's vulnerability database again: evidence scans import it."
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown
                       expr: max(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})
@@ -1551,6 +1726,34 @@ spec:
                         infrared_platform: "true"
                       annotations:
                         summary: "A remote write of this install's vmagent ({{ `{{ $labels.url }}` }}) has been refused for 15 minutes: the plane's token, or the store."
+[[- end ]]
+[[- if .AlertsSlack ]]
+          # Slack's incoming webhook for the receiver slack (README "Slack"):
+          # the key alerts-slack-webhook of the Secret infrared-platform-tokens
+          # ([[ .InfraredNamespace ]]), which a person adds, copied through the
+          # ClusterSecretStore infrared-platform (components/platform-tokens)
+          # into monitoring/infrared-alerts-slack, key url, which Alertmanager
+          # mounts. The values the API server would fill in are written out, so
+          # Argo CD compares like with like.
+          - apiVersion: external-secrets.io/v1
+            kind: ExternalSecret
+            metadata:
+              name: infrared-alerts-slack
+              namespace: monitoring
+            spec:
+              refreshInterval: 1h0m0s
+              secretStoreRef:
+                kind: ClusterSecretStore
+                name: infrared-platform
+              target:
+                name: infrared-alerts-slack
+                creationPolicy: Owner
+                deletionPolicy: Retain
+              data:
+                - secretKey: url
+                  remoteRef:
+                    key: infrared-platform-tokens
+                    property: alerts-slack-webhook
 [[- end ]]
           # KubeJobFailed, in place of the chart's (defaultRules, above). A Job
           # neither a CronJob nor a Cluster owns alerts while it stands

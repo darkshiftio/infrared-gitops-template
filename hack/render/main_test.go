@@ -2209,3 +2209,95 @@ func TestValkey(t *testing.T) {
 		t.Error("with valkey disabled: want no Application, and the component still rendered")
 	}
 }
+
+// Slack for the install's own alerts (workspace TODO 1117): AlertsSlack from a
+// data file; off, no receiver, template, copy or store for it; on, the
+// receiver slack from the webhook's file, its routes, its template, the copy
+// of the key into monitoring and the store admitting monitoring, the message
+// linked to the platform org's Incidents with an InfraredHost alone; on with
+// the metrics stack left out, no store for it.
+func TestAlertsSlack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.json")
+	if err := os.WriteFile(path, []byte(`{"clusterName": "c1", "AlertsSlack": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var loaded Data
+	if err := mergeDataFile(&loaded, path); err != nil || !loaded.AlertsSlack {
+		t.Fatalf("loaded AlertsSlack %t, %v", loaded.AlertsSlack, err)
+	}
+	base := Data{ClusterName: "c1", ClusterFlavor: "k3s", OrgName: "platform", GitopsRepoURL: "https://github.com/acme/gitops",
+		DefaultBranch: "main", InfraredChartRepo: "ghcr.io/darkshiftio/charts", InfraredChartVersion: "0.1.0",
+		InfraredNamespace: "infrared", TemplateVersion: "v0.1.0"}
+	const (
+		vm    = "registry/clusters/c1/components/victoria-metrics-k8s-stack.yaml"
+		store = "components/platform-tokens/store.yaml"
+	)
+	render := func(change func(*Data)) map[string]string {
+		t.Helper()
+		d := base
+		change(&d)
+		out := filepath.Join(t.TempDir(), "out")
+		if _, err := Render(filepath.Join("..", "..", "template"), out, d); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, f := range []string{vm, store} {
+			b, err := os.ReadFile(filepath.Join(out, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got[f] = string(b)
+		}
+		return got
+	}
+	objects := func(s string) bool {
+		for l := range strings.SplitSeq(s, "\n") {
+			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+				return true
+			}
+		}
+		return false
+	}
+	slack := []string{"- name: slack\n", "api_url_file: /etc/vm/secrets/infrared-alerts-slack/url\n", "- infrared_slack=\"true\"\n",
+		"infrared-slack.tmpl: |-\n", "secretName: infrared-alerts-slack\n", "property: alerts-slack-webhook\n"}
+
+	off := render(func(*Data) {})
+	for _, s := range slack {
+		if strings.Contains(off[vm], s) {
+			t.Errorf("with Slack off the stack's Application holds %q", s)
+		}
+	}
+	if objects(off[store]) {
+		t.Error("with Slack off, on k3s with nothing else, the store holds an object")
+	}
+	// The rules are every install's: labelled for Slack, they fire nowhere
+	// the copy is off.
+	for _, want := range []string{"- alert: InfraredGrypeCopyStale\n", "- alert: InfraredGrypeCopyMissing\n"} {
+		if !strings.Contains(off[vm], want) {
+			t.Errorf("with Slack off the stack's Application lacks %q", want)
+		}
+	}
+
+	on := render(func(d *Data) { d.AlertsSlack = true })
+	for _, s := range slack {
+		if !strings.Contains(on[vm], s) {
+			t.Errorf("with Slack on the stack's Application lacks %q", s)
+		}
+	}
+	if !objects(on[store]) || !strings.Contains(on[store], "        - monitoring\n") {
+		t.Errorf("with Slack on the store does not admit monitoring:\n%s", on[store])
+	}
+	if strings.Contains(on[vm], "title_link:") {
+		t.Error("with no InfraredHost the message links somewhere")
+	}
+
+	linked := render(func(d *Data) { d.AlertsSlack, d.InfraredHost = true, "infrared.example.com" })
+	if !strings.Contains(linked[vm], "title_link: https://infrared.example.com/incidents?org=platform\n") {
+		t.Error("with an InfraredHost the message does not link the platform org's Incidents")
+	}
+
+	noVM := render(func(d *Data) { d.AlertsSlack, d.Disabled = true, []string{"victoria-metrics-k8s-stack"} })
+	if objects(noVM[store]) {
+		t.Error("with Slack on and the metrics stack left out, the store holds an object")
+	}
+}
