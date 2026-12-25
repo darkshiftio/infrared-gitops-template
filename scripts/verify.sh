@@ -1438,6 +1438,13 @@ for v in "${variants[@]}"; do
   [ "$(yq -N -r 'select(.metadata.name == "infrared") | .spec.sourceRepos[]' "$out/components/appprojects/appprojects.yaml" \
       | grep -cxF "$(yq -r '.spec.sources[1].repoURL' "$app")")" = 1 ] \
     && ok "$variant: AppProject infrared allows the \$values repo" || bad "$variant: AppProject infrared does not allow the \$values repo"
+  # The chart's cluster-wide kinds, and no others: its admission policy and binding for
+  # runner.roleImages (infrared-docs-internal ADR 0127) among them.
+  kinds="$(yq -N -r 'select(.metadata.name == "infrared") | .spec.clusterResourceWhitelist[] | .group + "/" + .kind' \
+    "$out/components/appprojects/appprojects.yaml" | LC_ALL=C sort | tr '\n' ' ')"
+  [ "$kinds" = "/Namespace admissionregistration.k8s.io/ValidatingAdmissionPolicy admissionregistration.k8s.io/ValidatingAdmissionPolicyBinding apiextensions.k8s.io/CustomResourceDefinition rbac.authorization.k8s.io/ClusterRole rbac.authorization.k8s.io/ClusterRoleBinding " ] \
+    && ok "$variant: AppProject infrared allows the chart's cluster-wide kinds, its role images' admission policy among them" \
+    || bad "$variant: AppProject infrared allows the cluster-wide kinds '$kinds', not the chart's"
 
   # Kustomize builds (a component that renders to comments only is skipped).
   mkdir -p "$work/$variant-built"
