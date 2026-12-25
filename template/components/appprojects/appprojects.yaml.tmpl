@@ -82,7 +82,10 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: edge-nodes
   # The chart ships the infrared.darkshift.io CRDs, the operator's and API's
-  # ClusterRoles, and the registry credentials' Namespace.
+  # ClusterRoles, the registry credentials' Namespace, and, only while
+  # runner.roleImages lists an image (infrared-docs-internal ADR 0127,
+  # decision 7), the admission policy that refuses an AgentRole naming any
+  # other image, with its binding.
   clusterResourceWhitelist:
     - group: ""
       kind: Namespace
@@ -92,6 +95,10 @@ spec:
       kind: ClusterRole
     - group: rbac.authorization.k8s.io
       kind: ClusterRoleBinding
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicy
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicyBinding
 [[- if eq .Edge "gateway" ]]
 ---
 # Argo CD pulls an OCI helm chart only from a registered repository. Envoy
