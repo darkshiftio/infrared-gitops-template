@@ -12,6 +12,9 @@
 # an older build of that line (1 critical and 36 high with a fix in its Alpine
 # packages, where 8.10.5-alpine reads 0 and 15). The vendored file stays
 # upstream's bytes; kustomize swaps the image as it builds.
+#
+# Argo CD, the version install.yaml names, by digest too, so a tag moved
+# upstream changes nothing here. A bump of Argo CD moves the digest with it.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: argocd
@@ -21,6 +24,8 @@ resources:
 images:
   - name: public.ecr.aws/docker/library/redis
     newTag: 8.10.5-alpine@sha256:2a58d42216369bf49c5054fd0c6dd01586c1805f84af3ec93a3bcb88f8d119cd
+  - name: quay.io/argoproj/argocd
+    newTag: v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910
 patches:
   - path: argocd-cm.yaml
   - path: argocd-cmd-params-cm.yaml
