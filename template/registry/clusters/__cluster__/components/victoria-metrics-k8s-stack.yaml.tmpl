@@ -1563,14 +1563,19 @@ spec:
                         infrared_platform: "true"
                       annotations:
                         summary: Infrared's operator has not answered its metrics scrape for 10 minutes.
+                    # An object that keeps failing is tried again ever later, 16
+                    # minutes and 40 seconds apart at the most: over 20 minutes
+                    # there is always a failure to count, where over 5 there was
+                    # none most of the time, and the alert never fired.
                     - alert: InfraredOperatorReconcileErrors
-                      expr: sum by (controller) (rate(controller_runtime_reconcile_total{job="infrared-operator", platform="[[ $platform ]]", result="error"}[5m])) > 0
-                      for: 15m
+                      expr: sum by (controller) (increase(controller_runtime_reconcile_total{job="infrared-operator", platform="[[ $platform ]]", result="error"}[20m])) > 0
+                      for: 1h
                       labels:
                         severity: warning
                         infrared_platform: "true"
                       annotations:
-                        summary: "Infrared's operator has failed reconciles of {{ `{{ $labels.controller }}` }} for 15 minutes."
+                        summary: "Infrared's operator has failed reconciles of {{ `{{ $labels.controller }}` }} for an hour."
+                        description: "Something of that kind has not reconciled since: its status says what is wrong, or the operator's log does (level=error, controller={{ `{{ $labels.controller }}` }})."
                     - alert: InfraredMetricsStoreDown
                       expr: max(up{job="vmsingle-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmsingle-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})
                       for: 3m

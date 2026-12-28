@@ -923,7 +923,8 @@ for v in "${variants[@]}"; do
       && jq -e --arg p "$want_platform" '[.spec.groups[0].rules[].expr | select(contains("platform=\"" + $p + "\"") | not)] | length == 0' <<<"$vmrule_json" >/dev/null \
       && jq -e '[.spec.groups[0].rules[] | select(.alert | test("^Infrared(API|Operator)Down$")) | .for] | . == ["10m", "10m"]' <<<"$vmrule_json" >/dev/null \
       && jq -e '[.spec.groups[0].rules[] | select(.alert | test("^InfraredMetrics.*Down$")) | .for] | unique == ["3m"]' <<<"$vmrule_json" >/dev/null \
-      && jq -e '[.spec.groups[0].rules[] | select(.alert | test("ReconcileErrors|WritesFailing")) | .for] | unique == ["15m"]' <<<"$vmrule_json" >/dev/null \
+      && jq -e '[.spec.groups[0].rules[] | select(.alert | test("WritesFailing")) | .for] | unique - ["15m"] == []' <<<"$vmrule_json" >/dev/null \
+      && jq -e '.spec.groups[0].rules[] | select(.alert == "InfraredOperatorReconcileErrors") | .for == "1h" and (.expr | contains("increase(") and contains("[20m]"))' <<<"$vmrule_json" >/dev/null \
       && jq -e '[.spec.groups[0].rules[] | select(.alert == "InfraredMetricsStoreDown") | .expr | select(contains("job=\"vmsingle-victoria-metrics-k8s-stack\"") and (contains("=~") | not))] | length == 1' <<<"$vmrule_json" >/dev/null \
       && [ "$(jq -r '.metadata.namespace' <<<"$vmrule_json")" = monitoring ]; then
       ok "$variant: the platform VMRule carries the API's, the operator's, the store's and the conformance runs' alerts$([ -n "$tele_url" ] && echo ", and the writes to the plane,") on platform $want_platform, each with severity and infrared_platform and no infrared_product, the store's on this install's own VMSingle alone"
@@ -5339,9 +5340,10 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
     # Six summaries name a label (a reconcile's controller, the four
-    # conformance alerts' template, the writes' URL) and five descriptions
-    # (the four conformance alerts' suite, the copy of Grype's database's
-    # repository), each as vmalert reads it, the escape gone. Only the copy's
+    # conformance alerts' template, the writes' URL) and six descriptions
+    # (the reconcile's controller, the four conformance alerts' suite, the copy
+    # of Grype's database's repository), each as vmalert reads it, the escape
+    # gone. Only the copy's
     # two actions, Slack's text, hold backticks: their commands, as Slack's
     # code, with no escape left.
     [ "$(yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-platform") | .spec.groups[0].rules' "$work/vmks-plane.yaml" \
@@ -5349,7 +5351,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "6 5 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "6 6 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \
