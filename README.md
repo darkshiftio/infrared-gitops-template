@@ -2570,8 +2570,8 @@ scripts/telemetry-truth-check.sh <context> [--platform <name>] [--kubectl-arg <a
     Secret stays gone and the plane's count of this install's writes stays
     flat; then on again, and a first accepted write within 3 minutes.
     Telemetry pauses for those 10 minutes, which it says first. SKIP while
-    `GET /v1/telemetry` answers 404 (the rollout flag `installTelemetry` off,
-    or an API from before it).
+    `GET /v1/telemetry` answers 404 (an API from before it, or, before
+    Infrared 0.2.1-rc.199, its rollout flag off).
 12. **backup**: on Google Cloud, the CronJob `metrics-backup`'s last success
     is under 26 hours old; SKIP where the copy does not render.
 13. **Bedrock**: with `INFRARED_BEDROCK` on the operator,

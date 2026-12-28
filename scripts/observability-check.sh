@@ -603,7 +603,7 @@ if runs 11; then
     r="$(api GET /v1/telemetry)" || r=$'\n000'
     case "$(code "$r")" in
       200) ;;
-      404) skip "GET /v1/telemetry answers 404: the rollout flag installTelemetry is off here, or the API predates it (ADR 0069 T5, lane D1)"; r="" ;;
+      404) skip "GET /v1/telemetry answers 404: the API predates it, or, before Infrared 0.2.1-rc.199, its rollout flag is off (ADR 0069 T5, lane D1)"; r="" ;;
       *) fail "GET /v1/telemetry answered $(code "$r")"; r="" ;;
     esac
     if [ -n "$r" ]; then
