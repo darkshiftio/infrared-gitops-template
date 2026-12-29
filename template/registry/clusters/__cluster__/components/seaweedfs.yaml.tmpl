@@ -251,8 +251,11 @@ spec:
             minFreeSpacePercent: 10
             extraEnvironmentVars:
               # Go collects garbage harder as the heap nears this, well under
-              # the 3Gi limit: without it the heap overshot the limit between
-              # collections and the kernel killed the server.
+              # the 4Gi limit: without it the heap overshot the limit between
+              # collections and the kernel killed the server. It counts what
+              # the Go runtime holds and nothing else, so the limit stays
+              # 1.5Gi above it for the cache and kernel memory the server
+              # also holds.
               GOMEMLIMIT: 2560MiB
 [[- if .StoresSecurity ]]
               # A write or a delete needs a token the master or a filer signed.
@@ -272,13 +275,20 @@ spec:
               - -concurrentDownloadLimitMB=256
             # At 1Gi all three volume servers were OOMKilled while a build
             # pushed an 838 MB layer (infrared-cp-google, 2026-11-11), failing
-            # the registry's writes with 500s.
+            # the registry's writes with 500s. At 3Gi, with the caps above, a
+            # server was still OOMKilled on 2026-11-29, 12-09 and 12-15, and in
+            # the week to 12-17 the busiest one's working set reached 2.9Gi
+            # (2.5Gi of it anonymous memory, which GOMEMLIMIT holds there).
+            # Each kill left a volume whose data file runs past its last
+            # index entry, which SeaweedFS 4.48 loads read-only: 65 volumes on
+            # that install. The limit is a ceiling and the request stays
+            # 128Mi, so nothing more is reserved.
             resources:
               requests:
                 cpu: 50m
                 memory: 128Mi
               limits:
-                memory: 3Gi
+                memory: 4Gi
           filer:
             replicas: [[ if $single ]]1[[ else ]]2[[ end ]]
             # As the master's (above); the chart's bucket hook takes these too.
