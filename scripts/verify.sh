@@ -182,7 +182,8 @@
 #     Infrared's operator, the identity provider the API's issuer; the -v1
 #     pools, no userAnnotations, no credential provider; the egress gateway
 #     dialing no loopback, link-local or metadata address, and restarting with
-#     its settings; the pull secret
+#     its settings; gVisor's fixed release for every new sandbox and no earlier
+#     one; the pull secret
 #     wherever Substrate pulls; the NetworkPolicies that admit only Infrared's
 #     operator, Substrate and the platform's jobs, the router on its TLS ports;
 #     the hooks that make the CAs and pools once, wait, and make the Postgres
@@ -2605,6 +2606,15 @@ for v in "${variants[@]}"; do
     [ "$(sel "$s" 'select(.kind == "Deployment" and .metadata.name == "atenet-egress") | .spec.template.metadata.annotations["infrared.darkshift.io/egress-settings"]')" = "$egress_sum" ] \
       && ok "$variant: the egress gateway's pod names its settings' checksum, so new settings restart it" \
       || bad "$variant: the egress gateway would keep its old settings: set infrared.darkshift.io/egress-settings to $egress_sum in components/substrate/kustomization.yaml.tmpl"
+    # gVisor: a new sandbox starts on 20261207.3 on amd64, and on 20261102.0 on
+    # arm64 until Substrate 1.1 (workspace TODO 1403), by checksum; no earlier
+    # version can be used.
+    [ "$(sel "$s" 'select(.kind == "SandboxConfig" and .metadata.name == "gvisor-default") | .spec | .defaultVersion as $d | .versions[] | select(.name == $d)
+        | .assets | to_entries[] | .key + " " + (.value.gvisor.url | split("/") | .[5]) + " " + .value.gvisor.sha256[0:12]')" \
+        = "amd64 20261207.3 726ecf696617"$'\n'"arm64 20261102.0 f702ae92ad7a" ] \
+      && [ "$(line "$s" 'select(.kind == "SandboxConfig" and .metadata.name == "gvisor-default") | .spec.versions[] | .name + "=" + .state')" = "v6=Disabled v7=Disabled v9-amd64=Enabled" ] \
+      && ok "$variant: gVisor 20261207.3 on amd64 (20261102.0 on arm64), and every earlier version disabled" \
+      || bad "$variant: gvisor-default does not start new sandboxes on the fixed gVisor alone"
     # The pull secret: copied to each namespace that pulls, and on every pod.
     if [ -n "$pull_secret" ]; then
       copies="$(for b in "$sp" "$s" "$sa"; do sel "$b" "select(.kind == \"ExternalSecret\" and .metadata.name == \"$pull_secret\") | .metadata.namespace + \":\" + .spec.secretStoreRef.name + \":\" + .spec.dataFrom[0].extract.key + \":\" + .spec.target.template.type"; done | sort | tr '\n' ' ')"
