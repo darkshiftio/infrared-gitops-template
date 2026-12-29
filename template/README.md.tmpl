@@ -29,6 +29,7 @@ registry/clusters/[[ .ClusterName ]]/
   components/              one Application per component, in sync-wave order
   values/infrared.yaml     yours, optional: values for the Infrared chart (see "Configuring Infrared")
 components/
+  api-priority/            the lane at the Kubernetes API the platform's controllers renew their leases in
   appprojects/             AppProjects platform and infrared
   argocd/                  Argo CD, vendored and pinned; Argo CD manages itself from here
   builds/                  kpack builder and build credentials[[ if not .BuildRegistry ]] (off: no build registry)[[ end ]]
@@ -85,6 +86,9 @@ products/                  yours: one directory per product (see "Products")
 | Wave | Application | What |
 |---|---|---|
 | 0 | `appprojects` | AppProjects `platform` and `infrared` |
+[[- if not (contains " api-priority " $disabled) ]]
+| 1 | `api-priority` | A lane of their own at the Kubernetes API for the leases of the platform's controllers |
+[[- end ]]
 [[- if not (contains " cert-manager " $disabled) ]]
 | 10 | `cert-manager` | cert-manager, CRDs included |
 [[- end ]]

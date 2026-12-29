@@ -392,6 +392,7 @@ pull secret, existing Secrets, build registry, and the install's settings in
 |---|---|---|---|
 | — | `registry-<cluster>` (root) | this repo, `registry/clusters/<cluster>/components` | `.DefaultBranch` |
 | 0 | `appprojects` | `components/appprojects` | — |
+| 1 | `api-priority` | `components/api-priority`: a PriorityLevelConfiguration and a FlowSchema (see "The controllers' lane at the Kubernetes API") | — |
 | 10 | `cert-manager` | https://charts.jetstack.io `cert-manager` | v1.21.4 |
 | 10 | `external-secrets` | https://charts.external-secrets.io `external-secrets` | 2.15.0 |
 | 10 | `aws-load-balancer-controller` (eks only) | https://aws.github.io/eks-charts | 3.5.0 |
@@ -443,6 +444,26 @@ Infrared (see "Argo CD's sign-in through Infrared"), beside the network fence's
 when it is on; `components/argocd` stays as vendored, so the operator's
 bootstrap never depends on Infrared.
 
+### The controllers' lane at the Kubernetes API
+
+A controller that elects a leader renews a Lease every two seconds, and exits when it has not managed to for ten. The
+Kubernetes API sorts requests into lanes (API Priority and Fairness) and keeps one for leader election, `leader-election`,
+but only for `kube-system`'s accounts. Every other account's renewals wait in `workload-low` with everything else asked
+there, so on a busy API several controllers can lose their leases at once, restart, and add what they read at the start to
+the crowd.
+
+`components/api-priority` (wave 1) gives the platform's controllers a lane of their own, `controllers-leader-election`, of
+the same size as Kubernetes' own: a PriorityLevelConfiguration, then the FlowSchema that sends their Lease requests, and
+nothing else, to it. It cannot reuse `leader-election`: GKE refuses a FlowSchema that names that lane, and one whose lane does
+not exist yet, which is why the lane has the earlier wave. The rule names the platform's namespaces and never every service
+account, or a pod of an org or an agent could fill the lane too; a component that elects a leader in another namespace adds
+its own there. To see it at work, the API server's own count of what the rule has let through:
+
+```bash
+kubectl --context <cluster> get --raw /metrics |
+  grep 'apiserver_flowcontrol_dispatched_requests_total{.*controllers-leader-election'
+```
+
 ### Layers and wave bands
 
 Infrared shows the management cluster's platform layer by layer, in the order
@@ -467,7 +488,7 @@ whose value is not a layer the API knows.
 |---|---|---|---|
 | 1 | Infrared (`infrared`) | `infrared` (40), sync only; `code-index` (41); `valkey` (41) | the chart's operator, api, ui and mcp Deployments |
 | 2 | Version control (`version-control`) | none | Gitea's Deployment, from the chart (`gitea.enabled`) |
-| 3 | GitOps (`gitops`) | `registry-<cluster>`, `appprojects` (0), `argocd` (100) | Argo CD's application controller and repo server |
+| 3 | GitOps (`gitops`) | `registry-<cluster>`, `appprojects` (0), `api-priority` (1), `argocd` (100) | Argo CD's application controller and repo server |
 | 4 | Secrets (`secrets`) | `external-secrets` (10), `platform-tokens` (11), `infisical` (15), `stores-credentials` (19) | |
 | 5 | Certificates (`certificates`) | `cert-manager` (10) | |
 | 6 | Edge and DNS (`edge`) | `aws-load-balancer-controller` (10), `envoy-gateway` (11), `origin-ca-issuer` (11), `external-dns` (12), `external-dns-domain` (12), `edge` (13) | |

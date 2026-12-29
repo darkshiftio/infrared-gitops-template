@@ -21,6 +21,10 @@
 #     pin as the first numeric targetRevision) and the org's values file from
 #     this repo as $values; nothing renders into the org's values/ directory
 #   - every kustomization under components/ that holds objects builds
+#   - the controllers' lane at the Kubernetes API (components/api-priority): the
+#     lane comes before the rule that names it, is not one of Kubernetes' own,
+#     and takes the Lease requests of the platform's namespaces alone, each one
+#     some Application deploys into, never every service account's
 #   - builds: with a build registry the Application, builder and credential
 #     jobs are there (ECR login only for an ECR registry); without one no file
 #     of it holds an object
@@ -2968,6 +2972,37 @@ for v in "${variants[@]}"; do
 done
 [ "$layers_labelled" -gt 0 ] && ok "layers: $layers_labelled Applications across the variants name a layer infrared-api knows; $layers_by_name, the root and main's ten, take theirs from their names"
 
+# --- The controllers' lane at the Kubernetes API ---------------------------------------
+# One variant's, for every other renders the same: the lane, then the rule that
+# sends the platform's controllers' Lease requests to it (README, "The
+# controllers' lane at the Kubernetes API"). GKE refuses a rule whose lane does
+# not exist yet or is Kubernetes' own.
+lane="$work/k3s/components/api-priority/leases.yaml"
+lane_level="$(one_doc "$lane" PriorityLevelConfiguration controllers-leader-election)"
+lane_rule="$(one_doc "$lane" FlowSchema controllers-leader-election)"
+lane_wave='.metadata.annotations["argocd.argoproj.io/sync-wave"]'
+if [ "$(of "$lane_rule" .spec.priorityLevelConfiguration.name)" = controllers-leader-election ] \
+    && [ "$(of "$lane_level" "$lane_wave")" -lt "$(of "$lane_rule" "$lane_wave")" ]; then
+  ok "api-priority: the lane is our own and comes before the rule that names it"
+else
+  bad "api-priority: the rule names $(of "$lane_rule" .spec.priorityLevelConfiguration.name), or the lane does not come before it"
+fi
+[ "$(of "$lane_rule" '.spec.rules | to_json(0)' | jq -c '[length, (.[0].resourceRules | length), .[0].resourceRules[0].apiGroups, .[0].resourceRules[0].resources]')" \
+    = '[1,1,["coordination.k8s.io"],["leases"]]' ] \
+  && ok "api-priority: the rule takes Lease requests and nothing else" || bad "api-priority: the rule takes more than Lease requests"
+lane_groups="$(of "$lane_rule" '.spec.rules[].subjects[] | .kind + " " + .group.name')"
+# From the template's own files, which hold every Application, one no variant here turns on too.
+lane_known="$(grep -hA6 '^  destination:' template/registry/clusters/__cluster__/components/*.yaml.tmpl \
+  | sed -n 's/^    namespace: //p' | sed 's/\[\[ \.InfraredNamespace \]\]/infrared/' | sort -u)"
+lane_strays=""
+while read -r kind group; do
+  ns="${group#system:serviceaccounts:}"
+  { [ "$kind" = Group ] && [ "$ns" != "$group" ] && grep -qxF -- "$ns" <<<"$lane_known"; } || lane_strays="$lane_strays $kind/$group"
+done <<<"$lane_groups"
+[ -z "$lane_strays" ] \
+  && ok "api-priority: the rule names $(grep -c . <<<"$lane_groups") namespaces, each one an Application deploys into, never every service account" \
+  || bad "api-priority: the rule names$lane_strays, which is no namespace of the platform's"
+
 # --- Traefik renders what it rendered before ----------------------------------------
 # An Installation on Traefik may carry previews settings by hand (infrared-mgmt
 # does) and sit on any cloud. With Edge "" or traefik, a platform domain,
@@ -4227,7 +4262,7 @@ render_again() {
   done
   return 1
 }
-for v in "k3s cert-manager external-secrets infisical kpack victoria-metrics-k8s-stack" \
+for v in "k3s api-priority cert-manager external-secrets infisical kpack victoria-metrics-k8s-stack" \
     "eks aws-load-balancer-controller" \
     "k3s-builds builds" \
     "gateway platform-tokens envoy-gateway origin-ca-issuer external-dns edge" \
