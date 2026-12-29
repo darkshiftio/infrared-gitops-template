@@ -1854,14 +1854,14 @@ for v in "${variants[@]}"; do
         || bad "$variant: without EdgeProofSecret the edge has a filter, a second rule or their wait"
     fi
     # The headers only Infrared sets on a visit: on every gateway edge the one
-    # ClientTrafficPolicy, for the Gateway as a whole, in wave -1, drops a
+    # ClientTrafficPolicy, for the Gateway as a whole, in its wave 0, drops a
     # client's X-Infrared-Checked, and with the proof its X-Infrared-Edge-Proof,
     # before routing, and holds nothing else; the edge waits for its CRD.
     [ "$(of "$proof_policy" '.metadata.namespace + " " + .metadata.annotations["argocd.argoproj.io/sync-wave"]
         + " " + ([.spec.targetRefs[] | .group + "/" + .kind + "/" + .name + "/" + (.sectionName // "-")] | join(","))
         + " " + (.spec | keys | join(",")) + " " + (.spec.headers | keys | join(",")) + " " + (.spec.headers.earlyRequestHeaders | keys | join(","))
         + " " + (.spec.headers.earlyRequestHeaders.remove | join(","))')" \
-        = "envoy-gateway-system -1 gateway.networking.k8s.io/Gateway/edge/- headers,targetRefs earlyRequestHeaders remove X-Infrared-Checked${proof:+,X-Infrared-Edge-Proof}" ] \
+        = "envoy-gateway-system 0 gateway.networking.k8s.io/Gateway/edge/- headers,targetRefs earlyRequestHeaders remove X-Infrared-Checked${proof:+,X-Infrared-Edge-Proof}" ] \
       && [ "$(sel "$e" 'select(.kind == "ClientTrafficPolicy") | .metadata.name')" = edge ] \
       && grep -qw -- clienttrafficpolicies.gateway.envoyproxy.io <<<"$proof_waits" \
       && ok "$variant: the edge drops a client's own X-Infrared-Checked${proof:+ and X-Infrared-Edge-Proof} before routing" \
@@ -4737,6 +4737,33 @@ for refused in "-edge-proof-secret $proof_secret" \
     ok "hack/render $refused: refused"
   fi
 done
+
+# --- A policy is never in a wave before its Gateway ---------------------------------
+# Envoy Gateway writes no status on a policy whose target Gateway does not
+# exist, and Argo CD's health for its policies is Progressing until there is
+# one, so a policy in an earlier wave than its Gateway holds the sync there and
+# the Gateway is never made: a fresh install never converges, while an upgrade,
+# whose Gateway is already there, does (install conformance run irgke-m-5q8wd,
+# template v0.1.78). Every rendered tree above, and the zone edge's source,
+# which no tree above renders for a workload cluster's own Argo CD.
+policies=0
+wave_bad=""
+while IFS= read -r f; do
+  while IFS=' ' read -r kind name ns gw pw; do
+    [ -n "$kind" ] || continue
+    policies=$((policies + 1))
+    gwave="$(sel "$f" "select(.kind == \"Gateway\" and .metadata.name == \"$gw\" and .metadata.namespace == \"$ns\") | .metadata.annotations[\"argocd.argoproj.io/sync-wave\"] // \"0\"" | head -1)"
+    [ -n "$gwave" ] || continue
+    [ "$pw" -ge "$gwave" ] || wave_bad="$wave_bad ${f#"$work"/}:$kind/$name($pw<$gwave)"
+  done < <(sel "$f" 'select(.kind == "ClientTrafficPolicy" or .kind == "BackendTrafficPolicy" or .kind == "SecurityPolicy" or .kind == "EnvoyExtensionPolicy")
+    | .kind as $k | .metadata as $m | .spec.targetRefs[]? | select(.kind == "Gateway")
+    | $k + " " + $m.name + " " + $m.namespace + " " + .name + " " + ($m.annotations["argocd.argoproj.io/sync-wave"] // "0")')
+done < <(grep -rl --include='*.yaml' -e 'kind: ClientTrafficPolicy' -e 'kind: BackendTrafficPolicy' -e 'kind: SecurityPolicy' -e 'kind: EnvoyExtensionPolicy' "$work" 2>/dev/null)
+zsrc="$(sed -n '/^kind: ClientTrafficPolicy/,/^spec:/p' template/components/zone-edge/gateway.yaml.tmpl | sed -n 's/.*argocd.argoproj.io\/sync-wave: "\(-\{0,1\}[0-9]*\)".*/\1/p')"
+zgw="$(sed -n '/^kind: Gateway$/,/^spec:/p' template/components/zone-edge/gateway.yaml.tmpl | sed -n 's/.*argocd.argoproj.io\/sync-wave: "\(-\{0,1\}[0-9]*\)".*/\1/p')"
+[ "$policies" -gt 0 ] && [ -z "$wave_bad" ] && [ "${zsrc:-0}" -ge "${zgw:-0}" ] \
+  && ok "every Gateway's policy ($policies rendered, and the zone edge's) is in its Gateway's wave or after it" \
+  || bad "a policy is in a wave before its Gateway, so a fresh install never converges:${wave_bad:- none rendered}${zsrc:+ (zone edge policy $zsrc, Gateway ${zgw:-0})}"
 
 # --- A code index pin that is the chart's own default -----------------------------
 # The chart marks a pin equal to its own default "default": true. The code index
