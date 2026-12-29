@@ -179,6 +179,10 @@ spec:
                 name: telemetry-token
                 key: token
               maxDiskUsage: 800MiB
+              # One queue: each has a flushInterval (below) of its own, and
+              # vmagent starts as many as the node has CPUs, so the writes that
+              # cross the plane's public edge grew with the node.
+              queues: 1
               inlineUrlRelabelConfig:
                 - sourceLabels: [__name__]
                   regex: infrared_.*
@@ -234,8 +238,21 @@ spec:
             # URL rather than 1:secret-url: the URL carries no secret (the
             # token is a header), and the API's GET /v1/telemetry reads the
             # plane's last accepted write by it, as ir telemetry status does.
+            #
+            # What waits goes out every 15 s, not every second, vmagent's
+            # default: a second's worth is a few dozen samples, and each write
+            # to the plane is a request through its public edge, which two
+            # installs gave 28,000 of in three hours (workspace TODO 1412). The
+            # interval is vmagent's one for every URL: VMSingle has its samples
+            # up to 15 s later too, within the 30 s a query leaves out
+            # (-search.latencyOffset). queues is VMSingle's, what vmagent starts
+            # on two CPUs. It is named because the VictoriaMetrics operator
+            # writes 0 for a URL without one once another names its own, and
+            # vmagent takes 0 as 1.
             remoteWriteSettings:
               showURL: true
+              flushInterval: 15s
+              queues: 4
 [[- end ]]
             # Scrape objects from the platform's namespaces alone (workspace TODO
             # 787). A scrape object can name a file in vmagent's filesystem (a
