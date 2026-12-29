@@ -970,7 +970,12 @@ Every file is written to two volume servers (replication `001`), so with
 SeaweedFS stopped on any one node every object still reads. Every 17 minutes the
 masters' leader copies under-replicated volumes back to two servers
 (`volume.fix.replication`), e.g. onto a node that replaced a lost one; there is
-no erasure coding, which needs more servers than three nodes give. The filers
+no erasure coding, which needs more servers than three nodes give. Then it moves
+volumes from the fullest server to the emptiest (`volume.balance`), ten a run at
+the most and 50 MB a second, until they are as full as each other to within a
+volume: a lost node's copies land on the servers that stayed, and a server with
+less than 10% of its disk free takes no new file, so a push fails while the
+others have room. The filers
 keep every entry in the platform's Postgres (database `seaweedfs`), so they are
 stateless. No SeaweedFS object claims a volume, so none is a Linode volume.
 
@@ -1977,6 +1982,8 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredInstallConformanceStale` | no run of the suite `installs` has passed in 60 hours, since it runs every other day: as `InfraredTemplateConformanceStale`, over 60 hours | warning |
 | `InfraredGrypeCopyStale` | the newest copy of Grype's vulnerability database in the install's registry is more than 36 hours old: `time()` less the operator's `infrared_security_evidence_grype_db_built_timestamp_seconds`, in hours, over 36, by `repository`, at once | warning |
 | `InfraredGrypeCopyMissing` | the copy is on (the operator's `infrared_security_evidence_grype_copy_enabled` is 1) but the operator has read no copy since it started (no `infrared_security_evidence_grype_db_built_timestamp_seconds`), for 30 minutes | warning |
+| `InfraredStoresDiskLow` | a SeaweedFS volume server's disk has less than 15% free for 10 minutes (the kubelet's `kubelet_volume_stats_available_bytes` over `kubelet_volume_stats_capacity_bytes`, by `persistentvolumeclaim`): at 10% it takes no new file. On Google Cloud alone, where the data is a claim | warning |
+| `InfraredStoresDisksUneven` | the emptiest of them has had over 25 points more of its disk free than the fullest for 12 hours: the masters' `volume.balance` does not get through | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -1988,6 +1995,11 @@ stuck. Each Incident's title is the alert's `summary`, and its `description`
 names the suite. Each carries `infrared_investigate: "false"`: its Incident goes
 to a person, and Infrared starts no investigation of it (the owner's answer to
 ADR 0100's question 8, as for failed template runs).
+
+The two on the object store's disks (workspace TODO 1055) carry it too: what to
+do is known, and the `description` says it. They read the kubelet's series of
+the claims `stores/data-seaweedfs-volume-*`, so an install whose stores keep
+their data in a folder of each node's disk, or that has no stores, has neither.
 
 The copy of Grype's database's alerts (workspace TODO 1117) watch what
 evidence Jobs and rescans import: a copy at most 36 hours old (the operator's

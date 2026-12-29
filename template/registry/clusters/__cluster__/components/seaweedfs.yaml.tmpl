@@ -29,7 +29,8 @@
 # node's own disk ([[ if eq .Cloud "gcp" ]]on Google Cloud a persistent disk that follows it[[ else ]]hostPath[[ end ]]), two filers and two S3 gateways, each on a node of its own.
 # Every file is written to two volume servers (replication 001), so with
 # SeaweedFS stopped on any one node every object still reads; the masters copy
-# what a lost node held back to two nodes (volume.fix.replication). The data is
+# what a lost node held back to two nodes (volume.fix.replication), and even out
+# how full the servers are (volume.balance). The data is
 # under /var/lib/seaweedfs on each node, never on a cloud volume. The filers
 # keep every entry in the platform's Postgres (database seaweedfs).
 [[- end ]]
@@ -185,6 +186,16 @@ spec:
             # The leader copies under-replicated volumes back to two servers,
             # e.g. after a node is replaced, every 17 minutes. No erasure
             # coding: it needs more servers than three nodes give.
+            #
+            # Then it moves volumes from the fullest server to the emptiest,
+            # ten a run at the most and 50 MB a second, until they are as full
+            # as each other to within a volume. The copies of a replaced node
+            # land on the servers that stayed, and nothing else moves them
+            # back; one server under minFreeSpacePercent (below) refuses every
+            # push that wants it, whatever room the others have (workspace TODO
+            # 1055). A volume whose copy fails ends that run and is tried again
+            # in the next: the alert InfraredStoresDisksUneven says when that
+            # does not help.
 [[- end ]]
             config: |-
               [master.maintenance]
@@ -193,6 +204,9 @@ spec:
                 volume.deleteEmpty -quietFor=24h -apply
                 volume.fix.replication -apply
                 s3.clean.uploads -timeAgo=24h
+[[- if not $single ]]
+                volume.balance -byDiskUsage -volumesPerExec=10 -ioBytePerSecond=50000000 -apply
+[[- end ]]
                 unlock
               """
               sleep_minutes = 17

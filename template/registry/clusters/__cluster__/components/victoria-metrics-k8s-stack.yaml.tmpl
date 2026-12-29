@@ -1551,7 +1551,8 @@ spec:
           # operator failing reconciles for 15 minutes, the store's own target
           # down, a conformance run more than 30 minutes past its time limit or a
           # template no conformance run has passed in 36 hours, the copy of
-          # Grype's database more than 36 hours old or, while it is on, none[[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
+          # Grype's database more than 36 hours old or, while it is on, none, a
+          # SeaweedFS server short of disk or much fuller than another[[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
           # VMSingle's own) refused for 15 minutes[[ end ]]. The operator writes the
           # conformance series only once a run has (workspace TODO 832: a run stood
           # in its deletion for a day before anyone saw), so an install with no
@@ -1738,6 +1739,36 @@ spec:
                           <https://grype.anchore.io/databases/v6/latest.json|Anchore's listing>; it tries again within
                           the hour, and this ends when it reads or makes a copy.
                         resolved: "The install holds a copy of Grype's vulnerability database again: evidence scans import it."
+                    # The object store's disks (workspace TODO 1055), from the
+                    # kubelet's own series of each server's claim: on Google
+                    # Cloud alone, since elsewhere the data is a folder of the
+                    # node's disk and no claim, and without the stores there is
+                    # none either, so neither fires there. A server under 10%
+                    # free (minFreeSpacePercent, components/seaweedfs.yaml)
+                    # takes no new file, and a push that wants it fails while
+                    # the others have room. The chart's own rule for a volume
+                    # that fills up waits for 3%, too late here. A person reads
+                    # these: no investigation starts.
+                    - alert: InfraredStoresDiskLow
+                      expr: max by (persistentvolumeclaim) (kubelet_volume_stats_available_bytes{platform="[[ $platform ]]", namespace="stores", persistentvolumeclaim=~"data-seaweedfs-volume-.+"} / kubelet_volume_stats_capacity_bytes{platform="[[ $platform ]]", namespace="stores"}) < 0.15
+                      for: 10m
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                        infrared_investigate: "false"
+                      annotations:
+                        summary: "The object store's disk {{ `{{ $labels.persistentvolumeclaim }}` }} has {{ `{{ $value | humanizePercentage }}` }} free. Below 10% every push to the registry can fail."
+                        description: "Compare the three servers' free space first. If the others have room, the masters' schedule moves volumes to them, every 17 minutes: read the leader's log (volume.balance). If all are low, free space (deleted files whose room was never given back, abandoned uploads) or grow the claims."
+                    - alert: InfraredStoresDisksUneven
+                      expr: max(kubelet_volume_stats_available_bytes{platform="[[ $platform ]]", namespace="stores", persistentvolumeclaim=~"data-seaweedfs-volume-.+"} / kubelet_volume_stats_capacity_bytes{platform="[[ $platform ]]", namespace="stores"}) - min(kubelet_volume_stats_available_bytes{platform="[[ $platform ]]", namespace="stores", persistentvolumeclaim=~"data-seaweedfs-volume-.+"} / kubelet_volume_stats_capacity_bytes{platform="[[ $platform ]]", namespace="stores"}) > 0.25
+                      for: 12h
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                        infrared_investigate: "false"
+                      annotations:
+                        summary: "One of the object store's disks has had {{ `{{ $value | humanizePercentage }}` }} more of its room free than another for 12 hours."
+                        description: "The masters' schedule evens them out every 17 minutes and stops at a volume it cannot move: the leader's log names it (volume.balance). The fullest disk stops every push long before the others are full."
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown
                       expr: max(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})
