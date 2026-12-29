@@ -1,0 +1,13 @@
+[[- if and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges -]]
+# What the Application zone-edge-<cluster>-envoy-gateway puts on each of
+# ZoneEdges' clusters before the edge's controller
+# (registry/clusters/[[ .ClusterName ]]/components/zone-edges.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - quota.yaml
+[[- else -]]
+# No workload cluster has an edge of its own (the operator's
+# INFRARED_EDGE_WORKLOAD_CLUSTERS, ADR 0104 D2), so this component holds no
+# objects and no Application points at it.
+[[- end ]]

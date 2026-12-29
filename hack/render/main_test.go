@@ -1991,6 +1991,7 @@ func TestZoneEdges(t *testing.T) {
 	files := []string{"registry/clusters/c1/components/zone-edges.yaml", "components/zone-edge/kustomization.yaml",
 		"components/zone-edge/gateway.yaml", "components/zone-edge/tunnel.yaml", "components/zone-edge/auth.yaml",
 		"components/zone-edge/edge-auth.conf",
+		"components/zone-edge-critical/kustomization.yaml", "components/zone-edge-critical/quota.yaml",
 		"components/zone-metrics/kustomization.yaml", "components/zone-metrics/reader.yaml"}
 	render := func(d Data) map[string]string {
 		t.Helper()
@@ -2048,13 +2049,49 @@ func TestZoneEdges(t *testing.T) {
 	// Rollouts that fit on the cluster's system nodes (workspace TODO 1123): the controller's and the proxy's add no
 	// pod, and the proxy keeps two replicas with a budget of one, so one serves through a rollout or a drain.
 	surge0 := "type: RollingUpdate\n%[1]srollingUpdate:\n%[1]s  maxSurge: 0\n%[1]s  maxUnavailable: 1\n"
-	if want := "deployment:\n            envoyGateway:\n              strategy:\n                " +
+	if want := "deployment:\n            priorityClassName: system-cluster-critical\n            envoyGateway:\n              strategy:\n                " +
 		fmt.Sprintf(surge0, "                "); strings.Count(apps, want) != len(two) {
 		t.Errorf("zone-edges.yaml: each cluster's Envoy Gateway controller rolls with maxSurge 0, maxUnavailable 1 (%q):\n%s", want, apps)
 	}
 	if gw, want := got["components/zone-edge/gateway.yaml"], "replicas: 2\n        strategy:\n          "+
-		fmt.Sprintf(surge0, "          ")+"      envoyPDB:\n        minAvailable: 1\n"; !strings.Contains(gw, want) {
+		fmt.Sprintf(surge0, "          ")+"        pod:\n"; !strings.Contains(gw, want) || !strings.Contains(gw, "      envoyPDB:\n        minAvailable: 1\n") {
 		t.Errorf("gateway.yaml: the EnvoyProxy keeps 2 replicas, rolls with maxSurge 0, maxUnavailable 1, and a budget of 1 (%q):\n%s", want, gw)
+	}
+	// Nothing that empties one node takes both proxies, nor both of cloudflared's pods: each of the two asks for a node
+	// without the other.
+	apart := func(indent string, labels ...string) string {
+		s := indent + "affinity:\n" + indent + "  podAntiAffinity:\n" + indent + "    requiredDuringSchedulingIgnoredDuringExecution:\n" +
+			indent + "      - labelSelector:\n" + indent + "          matchLabels:\n"
+		for _, l := range labels {
+			s += indent + "            " + l + "\n"
+		}
+		return s + indent + "        topologyKey: kubernetes.io/hostname\n"
+	}
+	for f, want := range map[string]string{
+		"components/zone-edge/gateway.yaml": apart("          ", "gateway.envoyproxy.io/owning-gateway-name: edge",
+			"gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway-system"),
+		"components/zone-edge/tunnel.yaml": apart("      ", "app.kubernetes.io/name: cloudflared"),
+	} {
+		if !strings.Contains(got[f], want) {
+			t.Errorf("%s: the two replicas never share a node (%q):\n%s", f, want, got[f])
+		}
+	}
+	// The cloud's own pods, replaced on every node by an upgrade, do not take the edge's room first: each of its workloads
+	// has the critical class, and the quota without which GKE refuses it there is in place before the first of them.
+	for _, f := range []string{"components/zone-edge/gateway.yaml", "components/zone-edge/tunnel.yaml", "components/zone-edge/auth.yaml"} {
+		if strings.Count(got[f], " priorityClassName: system-cluster-critical\n") != 1 {
+			t.Errorf("%s: its pods are system-cluster-critical:\n%s", f, got[f])
+		}
+	}
+	for app := range strings.SplitSeq(apps, "\n---\n") {
+		if controller := strings.Contains(app, "chart: gateway-helm\n"); controller != strings.Contains(app, "      path: components/zone-edge-critical\n") {
+			t.Errorf("zone-edges.yaml: the controller's Application, and no other, applies components/zone-edge-critical:\n%s", app)
+		}
+	}
+	if q := got["components/zone-edge-critical/quota.yaml"]; !strings.Contains(q, "kind: ResourceQuota\n") || !strings.Contains(q, "  namespace: envoy-gateway-system\n") ||
+		!strings.Contains(q, "    argocd.argoproj.io/sync-wave: \"-1\"\n") ||
+		!strings.Contains(q, "      - scopeName: PriorityClass\n        operator: In\n        values: [system-cluster-critical]\n") {
+		t.Errorf("quota.yaml: admits the class in the edge's namespace, before the controller:\n%s", q)
 	}
 	if strings.Count(apps, "project: zone-edges\n") != 6 || strings.Contains(apps, mgmt) {
 		t.Errorf("zone-edges.yaml: every Application in zone-edges, and never the management cluster's tunnel:\n%s", apps)
