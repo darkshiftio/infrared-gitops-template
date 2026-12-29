@@ -317,7 +317,13 @@ metadata:
   name: edge
   namespace: envoy-gateway-system
   annotations:
-    argocd.argoproj.io/sync-wave: "-1"
+    # The Gateway's own wave, never before it: Envoy Gateway writes no status
+    # on a policy whose Gateway is not there yet, Argo CD holds the policy
+    # Progressing until it has one, and an earlier wave then never reaches the
+    # Gateway, so a fresh install never converges (workspace TODO 941, install
+    # conformance run irgke-m-5q8wd, template v0.1.78). In one wave Argo CD
+    # applies both before it waits on either.
+    argocd.argoproj.io/sync-wave: "0"
 spec:
   targetRefs:
     - group: gateway.networking.k8s.io
