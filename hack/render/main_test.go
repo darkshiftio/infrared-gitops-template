@@ -2083,11 +2083,25 @@ func TestZoneEdges(t *testing.T) {
 		!strings.Contains(k, "      - nginx.conf=edge-auth.conf\n") || strings.Contains(got["components/zone-edge/auth.yaml"], "kind: ConfigMap") {
 		t.Errorf("zone-edge: edge-auth's ConfigMap comes from configMapGenerator alone:\n%s", k)
 	}
+	// A drain takes one of edge-auth's two pods at a time.
+	if a, want := got["components/zone-edge/auth.yaml"], "kind: PodDisruptionBudget\nmetadata:\n  name: edge-auth\n"; !strings.Contains(a, "  replicas: 2\n") ||
+		!strings.Contains(a, want) || !strings.Contains(a, "  minAvailable: 1\n  unhealthyPodEvictionPolicy: AlwaysAllow\n") {
+		t.Errorf("auth.yaml: edge-auth keeps 2 replicas and a budget of 1 (%q):\n%s", want, a)
+	}
 	auth := got["components/zone-edge/edge-auth.conf"]
-	for _, want := range []string{"set $ir_api https://infrared.darkshift.io;", "proxy_set_header X-Forwarded-Host $host;",
-		"rewrite ^ /api/v1/auth/preview? break;", "proxy_set_header Authorization \"\";", "proxy_ssl_verify on;", "proxy_ssl_verify_depth 4;"} {
+	for _, want := range []string{"proxy_set_header X-Forwarded-Host $host;", "rewrite ^ /api/v1/auth/preview? break;",
+		"proxy_set_header Authorization \"\";", "proxy_ssl_verify on;", "proxy_ssl_verify_depth 4;"} {
 		if !strings.Contains(auth, want) {
 			t.Errorf("edge-auth.conf lacks %q", want)
+		}
+	}
+	// Every check goes over connections to the API that stay open. An address in a variable, or a location without HTTP/1.1
+	// and an empty Connection, opens one for each check. The API's address is nginx's to follow then, and a lookup that failed
+	// as it started is asked again after resolver_timeout, 30s by default.
+	for _, want := range []string{"server infrared.darkshift.io:443 resolve max_fails=0;", "    keepalive 64;\n", "proxy_http_version 1.1;",
+		"proxy_set_header Connection \"\";", "proxy_pass https://infrared_api;", "  resolver_timeout 2s;\n"} {
+		if !strings.Contains(auth, want) {
+			t.Errorf("edge-auth.conf keeps no connection open for the checks: it lacks %q", want)
 		}
 	}
 }
