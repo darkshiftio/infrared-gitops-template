@@ -75,11 +75,14 @@
 #     X-Infrared-Edge-Proof from the Secret's key credential over any copy, in
 #     wave -1 and pruned last; no filter on that rule removes the header; the
 #     rest goes to the UI as before; the ClientTrafficPolicy edge strips a
-#     client's copy before routing and holds nothing else; the edge's wait
-#     asks for both kinds' CRDs; the field changes only the edge's routes,
-#     gateway and wait and the README; without it no gateway variant has a
-#     filter, a policy or a second rule; and hack/render refuses it without a
+#     client's copy before routing and holds the removals alone; the edge's
+#     wait asks for the filter's CRD; the field changes only the edge's
+#     routes, gateway and wait and the README; without it no gateway variant
+#     has a filter or a second rule; and hack/render refuses it without a
 #     gateway edge or an Infrared host, and with a name no Secret takes
+#   - every gateway edge's ClientTrafficPolicy edge strips a client's
+#     X-Infrared-Checked before routing, on every listener, and its wait asks
+#     for the kind's CRD
 #   - a tunnel beside the nodes' own ports (TunnelMode beside,
 #     infrared-docs-internal ADR 0090, workspace TODO 745): the edge renders
 #     as without a tunnel (host ports, the Origin CA, external-dns, the origin
@@ -1824,8 +1827,8 @@ for v in "${variants[@]}"; do
     # header from the Secret's key credential over any copy; no filter removes
     # it (a route's own removal runs after the injection); the rest goes to
     # the UI as before; the ClientTrafficPolicy edge strips a client's copy
-    # before routing and holds nothing else; and the edge waits for both
-    # kinds' CRDs. Without it, none of them.
+    # before routing; and the edge waits for the filter's CRD. Without it,
+    # none of them.
     proof_route="$(one_doc "$e" HTTPRoute infrared)"
     proof_filter="$(one_doc "$e" HTTPRouteFilter infrared-edge-proof)"
     proof_policy="$(one_doc "$e" ClientTrafficPolicy edge)"
@@ -1841,20 +1844,28 @@ for v in "${variants[@]}"; do
           + " " + (.spec.credentialInjection.credential.valueRef | .group + "/" + .kind + "/" + .name + "/" + (.namespace // "-"))
           + " " + (.spec | keys | join(",")) + " " + (.spec.credentialInjection | keys | join(","))')" \
           = "infrared -1 PruneLast=true X-Infrared-Edge-Proof true /Secret/$proof/- credentialInjection credential,header,overwrite" ] \
-        && [ "$(of "$proof_policy" '.metadata.namespace + " " + .metadata.annotations["argocd.argoproj.io/sync-wave"]
-          + " " + ([.spec.targetRefs[] | .group + "/" + .kind + "/" + .name + "/" + (.sectionName // "-")] | join(","))
-          + " " + (.spec | keys | join(",")) + " " + (.spec.headers | keys | join(",")) + " " + (.spec.headers.earlyRequestHeaders | keys | join(","))
-          + " " + (.spec.headers.earlyRequestHeaders.remove | join(","))')" \
-          = "envoy-gateway-system -1 gateway.networking.k8s.io/Gateway/edge/- headers,targetRefs earlyRequestHeaders remove X-Infrared-Edge-Proof" ] \
-        && grep -qw -- clienttrafficpolicies.gateway.envoyproxy.io <<<"$proof_waits" && grep -qw -- httproutefilters.gateway.envoyproxy.io <<<"$proof_waits" \
-        && ok "$variant: the edge stamps its proof from $proof on the API's paths alone, strips a client's copy first, and waits for both kinds" \
-        || bad "$variant: the edge's proof is wrong: the route's rules, the filter infrared-edge-proof, the ClientTrafficPolicy edge or the wait"
+        && grep -qw -- httproutefilters.gateway.envoyproxy.io <<<"$proof_waits" \
+        && ok "$variant: the edge stamps its proof from $proof on the API's paths alone, and waits for the filter's kind" \
+        || bad "$variant: the edge's proof is wrong: the route's rules, the filter infrared-edge-proof or the wait"
     else
-      [ -z "$proof_filter$proof_policy" ] && { [ -z "$ihost" ] || [ "$(of "$proof_route" '.spec.rules | length')" = 1 ]; } \
-        && ! grep -qw -- httproutefilters.gateway.envoyproxy.io <<<"$proof_waits" && ! grep -qw -- clienttrafficpolicies.gateway.envoyproxy.io <<<"$proof_waits" \
-        && ok "$variant: no edge proof: no filter, no ClientTrafficPolicy, one rule for Infrared" \
-        || bad "$variant: without EdgeProofSecret the edge has a filter, a ClientTrafficPolicy, a second rule or their wait"
+      [ -z "$proof_filter" ] && { [ -z "$ihost" ] || [ "$(of "$proof_route" '.spec.rules | length')" = 1 ]; } \
+        && ! grep -qw -- httproutefilters.gateway.envoyproxy.io <<<"$proof_waits" \
+        && ok "$variant: no edge proof: no filter, one rule for Infrared" \
+        || bad "$variant: without EdgeProofSecret the edge has a filter, a second rule or their wait"
     fi
+    # The headers only Infrared sets on a visit: on every gateway edge the one
+    # ClientTrafficPolicy, for the Gateway as a whole, in wave -1, drops a
+    # client's X-Infrared-Checked, and with the proof its X-Infrared-Edge-Proof,
+    # before routing, and holds nothing else; the edge waits for its CRD.
+    [ "$(of "$proof_policy" '.metadata.namespace + " " + .metadata.annotations["argocd.argoproj.io/sync-wave"]
+        + " " + ([.spec.targetRefs[] | .group + "/" + .kind + "/" + .name + "/" + (.sectionName // "-")] | join(","))
+        + " " + (.spec | keys | join(",")) + " " + (.spec.headers | keys | join(",")) + " " + (.spec.headers.earlyRequestHeaders | keys | join(","))
+        + " " + (.spec.headers.earlyRequestHeaders.remove | join(","))')" \
+        = "envoy-gateway-system -1 gateway.networking.k8s.io/Gateway/edge/- headers,targetRefs earlyRequestHeaders remove X-Infrared-Checked${proof:+,X-Infrared-Edge-Proof}" ] \
+      && [ "$(sel "$e" 'select(.kind == "ClientTrafficPolicy") | .metadata.name')" = edge ] \
+      && grep -qw -- clienttrafficpolicies.gateway.envoyproxy.io <<<"$proof_waits" \
+      && ok "$variant: the edge drops a client's own X-Infrared-Checked${proof:+ and X-Infrared-Edge-Proof} before routing" \
+      || bad "$variant: the ClientTrafficPolicy edge, or the wait for its kind, is wrong"
     if [ "$tunnel" = true ]; then
       check_cloudflared "$e" "$variant" "$tunnel_id" "${tunnel_key:-cloudflare-tunnel-credentials}" "$ihost" "$domain" "$tunnel_hosts"
       # The wait: the CRDs the edge uses behind a tunnel, never the origin issuer's.
@@ -4693,11 +4704,11 @@ fi
 
 # --- The edge's proof (workspace TODO 473, F4; ADR 0066 D2) ------------------------
 # EdgeProofSecret changes only the edge's routes (the filter and the first
-# rule), its gateway (the ClientTrafficPolicy), its wait (the two kinds'
-# CRDs) and the repo's README, on the nodes' ports and behind the tunnel
+# rule), its gateway (the ClientTrafficPolicy's second header), its wait (the
+# filter's CRD) and the repo's README, on the nodes' ports and behind the tunnel
 # alike: the infrared Application does not carry it, and nothing else renders
 # from it. Without it every gateway variant above renders as before (each
-# checks it has none of the three, and scripts/compare-render.sh origin/main
+# checks it has none of them, and scripts/compare-render.sh origin/main
 # checks a tree byte for byte). hack/render refuses it without a gateway edge,
 # without an Infrared host, and with a name no Secret takes.
 for c in gateway:demo-pg tunnel-split:demo-pq; do

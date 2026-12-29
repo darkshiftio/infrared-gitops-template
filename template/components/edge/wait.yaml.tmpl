@@ -119,7 +119,7 @@ spec:
             - name: HOME
               value: /tmp
             - name: WAIT_CRDS
-              value: "externalsecrets.external-secrets.io [[ if $inside ]]issuers.cert-manager.io[[ else ]]originissuers.cert-manager.k8s.cloudflare.com[[ end ]] certificates.cert-manager.io envoyproxies.gateway.envoyproxy.io backendtrafficpolicies.gateway.envoyproxy.io[[ if and (not .SignInPrivate) .InfraredHost .EdgeProofSecret ]] clienttrafficpolicies.gateway.envoyproxy.io httproutefilters.gateway.envoyproxy.io[[ end ]] gatewayclasses.gateway.networking.k8s.io gateways.gateway.networking.k8s.io httproutes.gateway.networking.k8s.io listenersets.gateway.networking.k8s.io"
+              value: "externalsecrets.external-secrets.io [[ if $inside ]]issuers.cert-manager.io[[ else ]]originissuers.cert-manager.k8s.cloudflare.com[[ end ]] certificates.cert-manager.io envoyproxies.gateway.envoyproxy.io backendtrafficpolicies.gateway.envoyproxy.io clienttrafficpolicies.gateway.envoyproxy.io[[ if and (not .SignInPrivate) .InfraredHost .EdgeProofSecret ]] httproutefilters.gateway.envoyproxy.io[[ end ]] gatewayclasses.gateway.networking.k8s.io gateways.gateway.networking.k8s.io httproutes.gateway.networking.k8s.io listenersets.gateway.networking.k8s.io"
             - name: WAIT_SERVICES
               value: "cert-manager/cert-manager-webhook"
             - name: WAIT_STORES

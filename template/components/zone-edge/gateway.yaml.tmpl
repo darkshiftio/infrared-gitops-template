@@ -91,6 +91,31 @@ spec:
             matchExpressions:
               - key: infrared.darkshift.io/zone
                 operator: Exists
+---
+# The header only the sign-in check may set on a visit, as on the management
+# cluster's edge: before routing, on every listener, a zone's ListenerSet
+# included, Envoy drops the X-Infrared-Checked a client sent. The check puts it
+# on a visit it let in to a zone behind sign-in, and the zone's route may ask
+# for it. Its other settings stay at the listeners' defaults. Envoy Gateway
+# takes one ClientTrafficPolicy for the Gateway as a whole, and one that names
+# a listener takes that listener over: a later policy for this edge keeps this
+# removal.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: edge
+  namespace: envoy-gateway-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  headers:
+    earlyRequestHeaders:
+      remove:
+        - X-Infrared-Checked
 [[- else -]]
 # No workload cluster has an edge of its own (ADR 0104 D2): no Gateway.
 [[- end ]]
