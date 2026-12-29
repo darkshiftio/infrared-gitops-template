@@ -345,6 +345,10 @@ patches:
           periodSeconds: 10
           failureThreshold: 12
   # The egress gateway verifies actors' certificates against the -v1 actor CA.
+  # Its Envoy reads its settings, the ConfigMap atenet-egress, only as it
+  # starts, so the pod carries their checksum: new settings start a new gateway
+  # beside the old one, which then closes the connections it still holds.
+  # scripts/verify.sh fails when the two differ, and prints the right one.
   - patch: |-
       apiVersion: apps/v1
       kind: Deployment
@@ -353,6 +357,9 @@ patches:
         namespace: ate-system
       spec:
         template:
+          metadata:
+            annotations:
+              infrared.darkshift.io/egress-settings: d2a67ff2160ff97af861d9c957d83274c760b60187ab45c0d01013052dea479a
           spec:
             volumes:
               - name: actor-id-ca-certs

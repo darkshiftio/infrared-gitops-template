@@ -1401,7 +1401,28 @@ that would inject one is refused.
 | Actor images | atelet pulls them itself. On `.Cloud` `gcp` (GKE's nodes) it uses the node's own image credential provider, upstream's GKE host paths and flags, so it pulls as the node's service account, from Artifact Registry say; elsewhere those flags and host paths go and it pulls anonymously. With `--localhost-registry-replacement=<Registry>` an image named on `localhost` (or a loopback address) is pulled from the registry inside the cluster instead, over plain HTTP. Its image cache is `/var/lib/ate/image-cache-v1` (`--image-cache-dir`): atelet 1.0 refuses the cache an install before it left at `/var/lib/ate/image-cache` (layout version 1, where 1.0 reads 3) and does not start, so that one is left as it is. |
 | Callers | The API's one bootstrap owner, always a global owner (`--authz-bootstrap-owners`), is Infrared's operator: `system:serviceaccount:<.InfraredNamespace>:infrared-operator`, the chart's operator ServiceAccount, as its token names it. No access policy is written here. The router serves TLS alone, the Service's port 443 (to 8443, HTTPS) and 8444 (CONNECT over TLS), and admits only a client whose pod certificate from the pod-identity signer carries a SPIFFE ID on its allowlist (`--ingress-allowed-spiffe-ids`): `spiffe://cluster.local/ns/<.InfraredNamespace>/sa/infrared-operator`, the operator's, once the chart projects it one. A request names its actor in the header `ate-target-actor: <atespace>/<actor>` and reaches the actor's port 80; another port is a `CONNECT` to `<host>:<port>` on 8444. |
 | Actors' identity | `ate-idp-server`, the Service `idp` (`https://idp.ate-system.svc`), serves the keys of `actor-id-jwt-pool-v1`, which the API signs actors' JWTs with as that issuer. |
-| Egress | One gateway; an actor reaches only what its EgressPolicy names. For an `https` rule it terminates TLS with a certificate it mints per server name from `egress-mitm-ca-pool`; the controller publishes that CA's root as the ClusterTrustBundle `egress-mitm.ate.dev:mitm:primary-bundle`, which an actor trusts through a `systemInfo` volume's `trustBundle` naming `egress-mitm.ate.dev` (with `system-roots.ate.dev` for everything else). |
+| Egress | One gateway; an actor reaches only what its EgressPolicy names. For an `https` rule it terminates TLS with a certificate it mints per server name from `egress-mitm-ca-pool`; the controller publishes that CA's root as the ClusterTrustBundle `egress-mitm.ate.dev:mitm:primary-bundle`, which an actor trusts through a `systemInfo` volume's `trustBundle` naming `egress-mitm.ate.dev` (with `system-roots.ate.dev` for everything else). It never dials loopback, link-local or the clouds' metadata servers, by name or by address, whatever a policy names, `*` included: 403 `egress gateway does not connect to loopback, link-local or metadata addresses`. That refusal is upstream v1.0.1's, taken alone (below). It does not refuse a private address: a rule for `*` still opens its port on Services and pods. |
+
+A fix upstream ships in a later patch release as settings alone can be taken
+before the release: `.fixes` in `scripts/substrate-images.json` names the
+upstream file, that release's tag and its commit, and the vendoring takes that
+one file from there, refusing one that differs from the pinned release's in
+anything but its ConfigMaps. One is taken now: `atenet-egress.yaml` from
+v1.0.1, because at v1.0.0 a policy's `*` let an actor reach the metadata server
+of the gateway's node by a name that resolves to it. The gateway's pod carries
+its settings' checksum (`infrared.darkshift.io/egress-settings`), so a change to
+them starts a new gateway beside the old one, which closes the connections it
+still holds as it stops. A move to a release that holds the fix takes the entry
+out. Whether a running gateway refuses them, read from its own Envoy (`14 of 14`
+with the fix, `0 of 14` without; the dump lists each of the seven ways out
+twice):
+
+```bash
+kubectl --context <cluster> -n ate-system port-forward deploy/atenet-egress 15011:15000   # in one terminal
+curl -s http://127.0.0.1:15011/config_dump | jq -r '[.. | .dns_cache_config? | select(.)
+  | [.resolved_address_filter.ranges[]?.address_prefix] | any(. == "169.254.0.0")]
+  | "\(map(select(.)) | length) of \(length)"'
+```
 
 The hooks do what Substrate's installer (`ate-setup`) does by hand, and each is
 safe to run again:
