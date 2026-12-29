@@ -169,7 +169,7 @@
 #     infrared.darkshift.io/layer: agent-runtime, each making its namespace;
 #     the CRDs at ate.dev/v1 alone, and a PreSync hook that deletes only a
 #     Substrate CRD that does not serve v1; every image by digest, Substrate's
-#     own upstream's v1.0.0 from scripts/substrate-images.json (or the same
+#     own upstream's v1.1.0 from scripts/substrate-images.json (or the same
 #     tags and digests from SubstrateRegistry), nothing left to ko, no
 #     PodMonitoring; snapshots at s3://ate-snapshots/v1 as the S3 identity
 #     ate-snapshots-v1 on the objectstore-plugin sidecars alone, and records in
@@ -725,7 +725,7 @@ for v in "${variants[@]}"; do
 done
 
 # Agent Substrate's own kinds have no public schema: kubeconform checks them
-# against the vendored CRDs' (WorkerPool, SandboxConfig, CSIDriverConfig).
+# against the vendored CRDs' (WorkerPool, SandboxConfig).
 mkdir -p "$work/schemas"
 kubectl kustomize "$work/substrate/components/substrate-crds" >"$work/substrate-crds.yaml"
 for kind in $(yq -N -r 'select(.kind == "CustomResourceDefinition") | .spec.names.kind' "$work/substrate-crds.yaml"); do
@@ -2458,11 +2458,11 @@ for v in "${variants[@]}"; do
     # v1, and the hook that retires the v1alpha1 CRDs: forward only, its RBAC
     # read CRDs and delete these three by name.
     [ "$(line "$sc" '.kind + "/" + .metadata.name' | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')" \
-        = "ClusterRole/infrared-substrate-crds-retire ClusterRoleBinding/infrared-substrate-crds-retire CustomResourceDefinition/csidriverconfigs.ate.dev CustomResourceDefinition/sandboxconfigs.ate.dev CustomResourceDefinition/workerpools.ate.dev Job/substrate-crds-retire ServiceAccount/substrate-crds-retire ValidatingAdmissionPolicy/sandboxconfig-assets ValidatingAdmissionPolicyBinding/sandboxconfig-assets " ] \
+        = "ClusterRole/infrared-substrate-crds-retire ClusterRoleBinding/infrared-substrate-crds-retire CustomResourceDefinition/sandboxconfigs.ate.dev CustomResourceDefinition/workerpools.ate.dev Job/substrate-crds-retire ServiceAccount/substrate-crds-retire ValidatingAdmissionPolicy/sandboxconfig-assets ValidatingAdmissionPolicyBinding/sandboxconfig-assets " ] \
       && [ "$(line "$sc" 'select(.kind == "CustomResourceDefinition") | .metadata.name + ":" + ([.spec.versions[].name] | join(","))')" \
-        = "csidriverconfigs.ate.dev:v1 sandboxconfigs.ate.dev:v1 workerpools.ate.dev:v1" ] \
+        = "sandboxconfigs.ate.dev:v1 workerpools.ate.dev:v1" ] \
       && [ "$(line "$sc" 'select(.kind == "ValidatingAdmissionPolicy") | .spec.matchConstraints.resourceRules[].apiVersions[]')" = v1 ] \
-      && ok "$variant: substrate-crds holds the three CRDs at ate.dev/v1 alone, the SandboxConfig admission policy, and the hook that retires their v1alpha1" \
+      && ok "$variant: substrate-crds holds the two CRDs at ate.dev/v1 alone, the SandboxConfig admission policy, and the hook that retires their v1alpha1" \
       || bad "$variant: substrate-crds holds the wrong objects"
     retire_sh="$(sel "$sc" 'select(.kind == "Job" and .metadata.name == "substrate-crds-retire") | .spec.template.spec.containers[0].command[2]')"
     jenv() { sel "$1" "select(.kind == \"$2\" and .metadata.name == \"$3\") | (.spec.template.spec // .spec.jobTemplate.spec.template.spec).containers[0].env[] | select(.name == \"$4\") | (.value // (.valueFrom.secretKeyRef.name + \"/\" + .valueFrom.secretKeyRef.key))"; }
@@ -2487,8 +2487,8 @@ for v in "${variants[@]}"; do
     [ -z "$unpinned" ] && [ -z "$strays" ] \
       && [ "$used" = "ate-idp-server ateapi atecontroller atelet atenet envoy-dataplane objectstore-plugin podcertcontroller " ] \
       && [ -z "$(grep -rl 'ko://' "$out"/components/substrate* || true)" ] \
-      && [ "$(jq -r '.substrate.tag + " " + .tag + " " + .registry' "$substrate_pins")" = "v1.0.0 v1.0.0 ghcr.io/agent-substrate/substrate" ] \
-      && ok "$variant: every Substrate image by digest, upstream's v1.0.0 from scripts/substrate-images.json ($(wc -w <<<"$used" | tr -d ' ') of them), on $sub_reg" \
+      && [ "$(jq -r '.substrate.tag + " " + .tag + " " + .registry' "$substrate_pins")" = "v1.1.0 v1.1.0 ghcr.io/agent-substrate/substrate" ] \
+      && ok "$variant: every Substrate image by digest, upstream's v1.1.0 from scripts/substrate-images.json ($(wc -w <<<"$used" | tr -d ' ') of them), on $sub_reg" \
       || bad "$variant: Substrate's images: unpinned '$unpinned', not the pins '$strays', used '$used'"
     # From another registry, none of Substrate's images is left on ghcr.
     if [ -n "$sub_registry" ]; then
@@ -2513,7 +2513,7 @@ for v in "${variants[@]}"; do
     want_args="$want_args --client-ca-certs=/run/podidentity.podcert.ate.dev/trust-bundle.pem --ateapi-ca-file=/run/servicedns.podcert.ate.dev/trust-bundle.pem"
     want_args="$want_args --drain-delay=0s --drain-timeout=5m --objectstore-plugin-socket=/run/objectstore-plugin/node.sock"
     want_args="$want_args --image-cache-dir=/var/lib/ate/image-cache-v1"
-    want_paths="/dev /var/lib/ate /var/lib/kubelet/device-plugins /var/lib/kubelet/plugins"
+    want_paths="/dev /var/lib/ate /var/lib/atelet /var/lib/kubelet/device-plugins /var/lib/kubelet/plugins"
     if [ "$cloud" = gcp ]; then
       want_args="--image-credential-provider-config=/run/image-credential-provider/config.yaml --image-credential-provider-bin-dir=/run/image-credential-provider/bin $want_args"
       want_paths="$want_paths /etc/srv/kubernetes/cri_auth_config.yaml /home/kubernetes/bin"
@@ -2580,27 +2580,26 @@ for v in "${variants[@]}"; do
       || bad "$variant: the pools, the API's volumes or the egress gateway's credential provider are wrong"
     # The egress gateway never dials loopback, link-local or the clouds'
     # metadata servers, by name or by address, even for a policy's "*"
-    # (upstream v1.0.1's settings, workspace TODO 1403): every use of Envoy's
+    # (upstream's settings since v1.0.1, workspace TODO 1403): every use of Envoy's
     # name cache carries the refusal. And the pod names its settings' checksum,
     # so a change to them restarts it.
     egress_cm='select(.kind == "ConfigMap" and .metadata.name == "atenet-egress") | .data'
     egress_sum="$(yq -N -o json -I0 "$egress_cm" "$s" | jq -cS . | sha256)"
     egress_refused="$(sel "$s" "$egress_cm | .[\"envoy.yaml\"]" | yq -N -r 'explode(.) | .. | select(tag == "!!map" and has("dns_cache_config"))
       | .dns_cache_config | (.resolved_address_filter.ranges // []) | map(.address_prefix + "/" + (.prefix_len | tostring)) | join(" ")' | sort | uniq -c | sed 's/^ *//')"
-    [ "$egress_refused" = "7 0.0.0.0/8 127.0.0.0/8 169.254.0.0/16 ::/128 ::1/128 fe80::/10 ::ffff:0.0.0.0/104 ::ffff:127.0.0.0/104 ::ffff:169.254.0.0/112 fd20:ce::254/128 fd00:ec2::254/128 fd00:ec2::23/128" ] \
-      && ok "$variant: the egress gateway dials no loopback, link-local or metadata address, on each of its 7 ways out" \
+    [ "$egress_refused" = "8 0.0.0.0/8 127.0.0.0/8 169.254.0.0/16 ::/128 ::1/128 fe80::/10 ::ffff:0.0.0.0/104 ::ffff:127.0.0.0/104 ::ffff:169.254.0.0/112 64:ff9b::0.0.0.0/104 64:ff9b::127.0.0.0/104 64:ff9b::169.254.0.0/112 fd20:ce::254/128 fd20:ce::252/128 fd00:ec2::254/128 fd00:ec2::23/128" ] \
+      && ok "$variant: the egress gateway dials no loopback, link-local or metadata address, on each of its 8 ways out" \
       || bad "$variant: a way out of the egress gateway can dial the metadata server (uses, refused ranges): $egress_refused"
     [ "$(sel "$s" 'select(.kind == "Deployment" and .metadata.name == "atenet-egress") | .spec.template.metadata.annotations["infrared.darkshift.io/egress-settings"]')" = "$egress_sum" ] \
       && ok "$variant: the egress gateway's pod names its settings' checksum, so new settings restart it" \
       || bad "$variant: the egress gateway would keep its old settings: set infrared.darkshift.io/egress-settings to $egress_sum in components/substrate/kustomization.yaml.tmpl"
-    # gVisor: a new sandbox starts on 20261207.3 on amd64, and on 20261102.0 on
-    # arm64 until Substrate 1.1 (workspace TODO 1403), by checksum; no earlier
-    # version can be used.
+    # gVisor: a new sandbox starts on 20261207.3 (workspace TODO 1403), by
+    # checksum; no earlier version can be used.
     [ "$(sel "$s" 'select(.kind == "SandboxConfig" and .metadata.name == "gvisor-default") | .spec | .defaultVersion as $d | .versions[] | select(.name == $d)
         | .assets | to_entries[] | .key + " " + (.value.gvisor.url | split("/") | .[5]) + " " + .value.gvisor.sha256[0:12]')" \
-        = "amd64 20261207.3 726ecf696617"$'\n'"arm64 20261102.0 f702ae92ad7a" ] \
-      && [ "$(line "$s" 'select(.kind == "SandboxConfig" and .metadata.name == "gvisor-default") | .spec.versions[] | .name + "=" + .state')" = "v6=Disabled v7=Disabled v9-amd64=Enabled" ] \
-      && ok "$variant: gVisor 20261207.3 on amd64 (20261102.0 on arm64), and every earlier version disabled" \
+        = "amd64 20261207.3 726ecf696617"$'\n'"arm64 20261207.3 b5eb766639df" ] \
+      && [ "$(line "$s" 'select(.kind == "SandboxConfig" and .metadata.name == "gvisor-default") | .spec.versions[] | .name + "=" + .state')" = "v6=Disabled v7=Disabled v9=Enabled" ] \
+      && ok "$variant: gVisor 20261207.3, and every earlier version disabled" \
       || bad "$variant: gvisor-default does not start new sandboxes on the fixed gVisor alone"
     # The pull secret: copied to each namespace that pulls, and on every pod.
     if [ -n "$pull_secret" ]; then

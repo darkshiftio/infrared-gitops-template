@@ -185,7 +185,7 @@ vendor() {
 }
 
 vendor substrate-crds/crds.yaml.tmpl \
-  generated/ate.dev_workerpools.yaml generated/ate.dev_sandboxconfigs.yaml generated/ate.dev_csidriverconfigs.yaml
+  generated/ate.dev_workerpools.yaml generated/ate.dev_sandboxconfigs.yaml
 vendor substrate-crds/sandboxconfig-validation.yaml.tmpl sandboxconfig-validation.yaml
 vendor substrate-podcert/pod-certificate-controller.yaml.tmpl pod-certificate-controller.yaml
 vendor substrate/role.yaml.tmpl generated/role.yaml
