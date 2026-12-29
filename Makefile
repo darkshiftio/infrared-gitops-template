@@ -32,6 +32,11 @@ TUNNEL_CREDENTIALS_KEY ?= cloudflare-tunnel-credentials
 # INFRARED_EDGE_PROOF_SECRET; workspace TODO 473, F4). E.g.
 # make render EDGE=gateway INFRARED_HOST=infrared.example.com EDGE_PROOF_SECRET=infrared-edge-proof
 EDGE_PROOF_SECRET ?=
+# VISITOR_LIMIT: with EDGE=gateway, how often one visitor may ask at the edge (as
+# INFRARED_EDGE_VISITOR_LIMIT hands it), as JSON. E.g.
+# make render EDGE=gateway INFRARED_HOST=infrared.example.com \
+#   VISITOR_LIMIT='{"Header": "CF-Connecting-IP", "Infrared": 600, "Zones": 1200}'
+VISITOR_LIMIT ?=
 # PRIVATE_EDGE: true, with EDGE=gateway, keeps the edge inside the cluster
 # alone (the Installation's spec.privateEdge, infrared-docs-internal ADR 0100):
 # the tunnel's Envoy and certificate authority with no tunnel, no cloudflared,
@@ -167,7 +172,7 @@ render:
 	go run ./hack/render -template template -out $(OUT) -cluster $(CLUSTER) -flavor $(FLAVOR) -region $(REGION) -build-registry "$(BUILD_REGISTRY)" \
 		-edge "$(EDGE)" -platform-domain "$(PLATFORM_DOMAIN)" -infrared-host "$(INFRARED_HOST)" -domain-token-key "$(DOMAIN_TOKEN_KEY)" \
 		-tunnel-id "$(TUNNEL_ID)" -tunnel-credentials-key "$(TUNNEL_CREDENTIALS_KEY)" -edge-proof-secret "$(EDGE_PROOF_SECRET)" \
-		-private-edge=$(PRIVATE_EDGE) \
+		-private-edge=$(PRIVATE_EDGE) -visitor-limit '$(VISITOR_LIMIT)' \
 		-stores=$(STORES) -stores-single-node=$(STORES_SINGLE_NODE) -tenant-stores=$(TENANT_STORES) -valkey=$(VALKEY) -alerts-slack=$(ALERTS_SLACK) -backup '$(BACKUP)' -disabled '$(DISABLED)' -cloud "$(CLOUD)" \
 		-forge "$(FORGE)" -forge-url "$(FORGE_URL)" -registry "$(REGISTRY)" \
 		-substrate-capable=$(SUBSTRATE_CAPABLE) -pull-secret "$(PULL_SECRET)" \

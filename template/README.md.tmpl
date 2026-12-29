@@ -230,6 +230,13 @@ Everything else is reached by port-forward.
 [[- else ]]
 Everything is reached by port-forward; nothing is exposed.
 [[- end ]]
+[[- if .VisitorLimit.Header ]]
+
+One visitor may make [[ .VisitorLimit.Zones ]] requests a minute to one site[[ if $infrared ]], [[ .VisitorLimit.Infrared ]] to Infrared's own name,[[ end ]] in
+each Envoy of the edge, which tells visitors apart by the header `[[ .VisitorLimit.Header ]]`.
+[[ if .VisitorLimit.Count ]]Past that they are counted and still answered.[[ else ]]Past that the edge answers 429.[[ end ]] The setting is the chart's
+`edge.visitorLimit`, in the install's values.
+[[- end ]]
 
 ```bash
 # Infrared
