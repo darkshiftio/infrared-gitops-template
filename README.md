@@ -1990,6 +1990,10 @@ Of the chart's own rules, `TooHighChurnRate24h` is off, and four wait longer
 than upstream before firing (`defaultRules.rules.<alert>.spec.for`, which the
 chart's sync job puts over upstream's): `NodeSystemSaturation` and
 `TooManyRemoteWriteErrors` 30 minutes, `TooManyLogs` 45 and `ServiceDown` 15.
+The chart's `KubeContainerWaiting` is off too, and the VMRule
+`infrared-kubernetes` fires it by the same name for a pod that has not ended: a
+pod whose init container failed keeps its other containers in
+`PodInitializing` for as long as it is kept, as a CronJob keeps its failed Jobs.
 `KubeContainerWaiting` and `KubePodNotReady` on a pod in an org's builds
 namespace (`builds-<org>`) go to the receiver `none`: a failed build's pod
 stays in `Init:Error`, and the Build reports the failure to the org.

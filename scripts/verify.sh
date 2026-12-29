@@ -5331,6 +5331,16 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
       && [ -n "$(jobfailed_rule "$work/vmks.yaml")" ] \
       && ok "gcs-gke: the chart's KubeJobFailed is off; infrared-kubernetes fires it for a CronJob's or a Cluster's newest Job alone, on GKE and elsewhere" \
       || bad "gcs-gke: KubeJobFailed is not replaced: $(jobfailed_off "$work/vmks-gke.yaml") / $(jobfailed_rule "$work/vmks-gke.yaml")"
+    # The chart's KubeContainerWaiting is off everywhere, and the VMRule
+    # infrared-kubernetes fires it for a pod that has not ended.
+    waiting_off() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
+      | yq -r '.rules.common.rules.KubeContainerWaiting.enabled // .rules.rules.KubeContainerWaiting.enabled'; }
+    waiting_rule() { yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-kubernetes") | .spec.groups[0].rules[] | select(.alert == "KubeContainerWaiting")' "$1"; }
+    waiting_right() { jq -e '(.expr | contains("unless on (platform, cluster, namespace, pod)") and contains("phase=~\"Failed|Succeeded\"")) and .for == "1h" and .labels.severity == "warning" and (.annotations.description | contains("{{ $labels.pod }}"))' <<<"$(waiting_rule "$1")" >/dev/null; }
+    [ "$(waiting_off "$work/vmks-gke.yaml")" = false ] && [ "$(waiting_off "$work/vmks.yaml")" = false ] \
+      && waiting_right "$work/vmks-gke.yaml" && waiting_right "$work/vmks.yaml" \
+      && ok "gcs-gke: the chart's KubeContainerWaiting is off; infrared-kubernetes fires it for a pod that has not ended, on GKE and elsewhere" \
+      || bad "gcs-gke: KubeContainerWaiting is not replaced: $(waiting_off "$work/vmks-gke.yaml") / $(waiting_rule "$work/vmks-gke.yaml")"
     # Four of the chart's rules wait longer than upstream before firing; the
     # sync job puts spec.for over upstream's for.
     rule_for() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
