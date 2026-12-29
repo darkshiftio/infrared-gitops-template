@@ -925,6 +925,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredConformanceRunStuck:warning InfraredTemplateConformanceStale:warning"
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
+    want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning"
     [ -n "$tele_url" ] && want_rules="$want_rules InfraredTelemetryWritesFailing:warning"
     if [ "$(jq -r '[.spec.groups[0].rules[] | .alert + ":" + .labels.severity] | join(" ")' <<<"$vmrule_json")" = "$want_rules" ] \
       && jq -e '[.spec.groups[0].rules[] | select(.labels.infrared_platform != "true" or has("labels") and (.labels | has("infrared_product")))] | length == 0' <<<"$vmrule_json" >/dev/null \
@@ -951,7 +952,9 @@ for v in "${variants[@]}"; do
     # runs every other day: the 36 hours leave it out, and it has its own, a
     # failed last run and no pass in 60 hours. Each of the four carries
     # infrared_investigate "false": a person reads it, and no agent
-    # investigates (the owner's answer to ADR 0100's question 8).
+    # investigates (the owner's answer to ADR 0100's question 8). Eight rules
+    # carry it and no more: these, the copy of Grype's database's two and the
+    # object store's disks' two.
     want_stuck="max by (suite, template) (infrared_conformance_run_overdue_seconds{job=\"infrared-operator\", platform=\"$want_platform\"}) > 1800"
     want_stale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite!=\"installs\"}) > 36 * 3600"
     want_failed="max by (suite, template) (infrared_conformance_last_result{job=\"infrared-operator\", platform=\"$want_platform\", suite=\"installs\"}) == 0"
@@ -963,7 +966,7 @@ for v in "${variants[@]}"; do
       && jq -e 'all(.[]; (has("for") | not) and (.expr | contains("absent") | not) and .labels.infrared_investigate == "false"
           and (.annotations.summary | contains("{{ `{{ $labels.template }}` }}"))
           and (.annotations.description | contains("{{ `{{ $labels.suite }}` }}")))' <<<"$conformance_rules" >/dev/null \
-      && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 6' <<<"$vmrule_json" >/dev/null \
+      && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 8' <<<"$vmrule_json" >/dev/null \
       && [ -n "$stuck_after" ] && [ $((12 + 90 * 60 + stuck_after)) -le $((121 * 60)) ]; then
       ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs, and for installs a failed last run and no pass in 60 hours; each not investigated; a series no run has written alerts nothing"
     else
@@ -2061,6 +2064,17 @@ for v in "${variants[@]}"; do
       && [ "$(sel "$f" "$v | .s3.affinity" | yq -r '.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey')" = kubernetes.io/hostname ] \
       && ok "$variant: SeaweedFS 4.48: 3 masters, 3 volume servers on $([ "$cloud" = gcp ] && echo "persistent disks" || echo "the nodes' disks"), 2 filers, 2 S3 gateways, every file on two servers" \
       || bad "$variant: SeaweedFS is not spread over the nodes with every file on two of them"
+    # The masters' schedule (workspace TODO 1055): copies that are missing are
+    # made first, then the servers evened out, under one lock. And the alert on
+    # a short disk speaks before SeaweedFS itself stops taking files.
+    schedule="$(sel "$f" "$v | .master.config" | grep -E '^ *(lock|unlock|volume\..*|s3\..*)$' | sed 's/^ *//')"
+    low="$(jq -r '.spec.groups[0].rules[] | select(.alert == "InfraredStoresDiskLow") | .expr | capture(" < 0\\.(?<p>[0-9]{2})$").p' <<<"$vmrule_json")"
+    [ "$(awk '{print $1}' <<<"$schedule" | tr '\n' ' ')" = "lock volume.deleteEmpty volume.fix.replication s3.clean.uploads volume.balance unlock " ] \
+      && grep -qx 'volume.balance -byDiskUsage -volumesPerExec=10 -ioBytePerSecond=50000000 -apply' <<<"$schedule" \
+      && [ "${low:-0}" -gt "$(sel "$f" "$v | .volume.minFreeSpacePercent")" ] \
+      && [ "$(jq -r '[.spec.groups[0].rules[] | select(.alert | test("^InfraredStores")) | .for + ":" + .labels.infrared_investigate] | join(" ")' <<<"$vmrule_json")" = "10m:false 12h:false" ] \
+      && ok "$variant: the masters' leader evens out the volume servers after it has made missing copies again; an alert says so when one is under $low% free, before the $(sel "$f" "$v | .volume.minFreeSpacePercent")% at which it takes no more" \
+      || bad "$variant: the masters' schedule is not the five commands under one lock, or the alerts on the servers' disks are wrong: $(tr '\n' ';' <<<"$schedule") low=$low"
     [ "$(sel "$f" "$v | .filer.extraEnvironmentVars | .WEED_LEVELDB2_ENABLED + \" \" + .WEED_POSTGRES2_ENABLED + \" \" + .WEED_POSTGRES2_HOSTNAME + \" \" + .WEED_POSTGRES2_DATABASE")" \
         = "false true postgres-rw.stores.svc seaweedfs" ] \
       && [ "$(sel "$f" "$v | .filer.secretExtraEnvironmentVars[].secretKeyRef.name" | sort -u)" = postgres-seaweedfs ] \
@@ -4819,6 +4833,7 @@ for base in stores-plain registry; do
       && [ "$(sel "$out/$sw" "$sw_v | .global.seaweedfs.enableReplication")" = false ] \
       && [ -z "$(sel "$out/$sw" "$sw_v | .global.seaweedfs.replicationPlacement // \"\"")" ] \
       && [ "$(sel "$out/$sw" "$sw_v | .volume.dataDirs[0].type")" = hostPath ] \
+      && ! grep -q 'volume.balance' <<<"$(sel "$out/$sw" "$sw_v | .master.config")" \
       && [ -z "$(sel "$out/$sw" "$sw_v | .s3.affinity // \"\"")" ] \
       && [ "$(sel "$work/$base/$sw" "$sw_v | .s3.affinity" | yq -N -r '.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey')" = kubernetes.io/hostname ] \
       && [ "$(yq -o json -I0 '.spec.sources[0].helm.valuesObject.stores' "$out/$infrared")" = '{"enabled":true,"singleNode":true}' ]; then
@@ -5192,8 +5207,8 @@ fi
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
 # selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 23 lines that go
-# are the label, the ten rules' expressions, the seven lines of the copy of
+# writes-failing rule alone. Text first, comments aside: the 25 lines that go
+# are the label, the twelve rules' expressions, the seven lines of the copy of
 # Grype's database's since and cost that query the store, and the five lines
 # of infrared-kubernetes's KubeJobFailed that name the platform; then the
 # values as JSON with those taken out or put back, equal.
@@ -5202,7 +5217,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 23 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 25 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query ".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
@@ -5432,8 +5447,9 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         | jq -r '[.maxLabelsPerTimeseries, .["storage.maxHourlySeries"], .["storage.maxDailySeries"], ((.["vmalert.proxyURL"] | length) > 0 | tostring)] | join(" ")')" = "40 2000000 5000000 true" ] \
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
-    # Six summaries name a label (a reconcile's controller, the four
-    # conformance alerts' template, the writes' URL) and six descriptions
+    # Seven summaries name a label (a reconcile's controller, the four
+    # conformance alerts' template, the writes' URL, the object store's disk
+    # that is low) and six descriptions
     # (the reconcile's controller, the four conformance alerts' suite, the copy
     # of Grype's database's repository), each as vmalert reads it, the escape
     # gone. Only the copy's
@@ -5444,7 +5460,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "6 6 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "7 6 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \
