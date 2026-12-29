@@ -23,7 +23,13 @@
 #     other marker, a ${...} placeholder or a ko:// reference left fails the
 #     run, so a new one upstream adds is decided here, not shipped by accident;
 #   - each file is wrapped in the template's guard, so it renders to a comment
-#     unless Substrate is on (Stores, SubstrateCapable and Registry).
+#     unless Substrate is on (Stores, SubstrateCapable and Registry);
+#   - a file named under .fixes in the pins comes from a later patch release of
+#     the same minor instead (its tag and the commit it names), for a fix that
+#     is settings alone, before the release itself is taken. Only its
+#     ConfigMaps may differ from the pinned release's file: anything else could
+#     ask the pinned images for what they do not have, so it fails the run. A
+#     move to a release that holds the fix takes the entry out.
 #
 # Left out on purpose: base/kustomization.yaml (components/substrate composes
 # its own), atenet-router-monitoring.yaml (GKE Managed Prometheus only),
@@ -48,7 +54,8 @@
 #   4. an install whose SubstrateRegistry is set pulls Substrate's images from
 #      there: copy each pinned image there by digest before its pin moves
 # Without --pin it vendors from the pins as they are.
-# Needs: curl, jq, shasum; with --pin also git and crane.
+# Needs: curl, jq, shasum, and yq (mikefarah v4) where .fixes names a file; with
+# --pin also git and crane.
 # =============================================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -63,6 +70,14 @@ registry="$(jq -r .registry "$pins")"
 [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "the ref must be a full commit, got $ref" >&2; exit 1; }
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the tag must be a release, vX.Y.Z, got $tag" >&2; exit 1; }
 [[ "$(jq -r .tag "$pins")" == "$tag" ]] || { echo ".tag and .substrate.tag differ" >&2; exit 1; }
+# fix <upstream file> <tag|ref>: the later patch release the file comes from, or nothing.
+fix() { jq -r --arg f "$1" --arg k "$2" '(.fixes // {})[$f][$k] // empty' "$pins"; }
+for f in $(jq -r '(.fixes // {}) | keys[]' "$pins"); do
+  [[ "$(fix "$f" ref)" =~ ^[0-9a-f]{40}$ ]] || { echo "$f: a fix's ref must be a full commit" >&2; exit 1; }
+  [[ "$(fix "$f" tag)" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$(fix "$f" tag | cut -d. -f1,2)" == "$(cut -d. -f1,2 <<<"$tag")" ]] \
+    && [ "$(fix "$f" tag | cut -d. -f3)" -gt "$(cut -d. -f3 <<<"$tag")" ] \
+    || { echo "$f: a fix comes from a later patch release of $tag's minor, got $(fix "$f" tag)" >&2; exit 1; }
+done
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -72,6 +87,10 @@ if [ "${1:-}" = --pin ]; then
   # from it.
   peeled="$(git ls-remote "$repo" "refs/tags/$tag^{}" | awk '{print $1}')"
   [ "$peeled" = "$ref" ] || { echo "upstream's $tag names ${peeled:-nothing}, not $ref" >&2; exit 1; }
+  for f in $(jq -r '(.fixes // {}) | keys[]' "$pins"); do
+    peeled="$(git ls-remote "$repo" "refs/tags/$(fix "$f" tag)^{}" | awk '{print $1}')"
+    [ "$peeled" = "$(fix "$f" ref)" ] || { echo "$f: upstream's $(fix "$f" tag) names ${peeled:-nothing}, not $(fix "$f" ref)" >&2; exit 1; }
+  done
   # Anonymous reads: a public registry, and no credential of this machine's.
   mkdir "$work/docker"
   export DOCKER_CONFIG="$work/docker"
@@ -97,6 +116,7 @@ bad_pins="$(jq -r --arg reg "$registry" --arg tag "$tag" '.images | to_entries[]
 [ -z "$bad_pins" ] || { echo "not pinned at $tag by digest: $bad_pins (run with --pin)" >&2; exit 1; }
 
 raw="https://raw.githubusercontent.com/agent-substrate/substrate/$ref/manifests/ate-install"
+raw_fix() { echo "https://raw.githubusercontent.com/agent-substrate/substrate/$(fix "$1" ref)/manifests/ate-install/$1"; }
 
 guard_on='[[- if and .Stores .SubstrateCapable .Registry -]]'
 guard_off='[[- else -]]
@@ -112,12 +132,20 @@ markers() { sed -n -E 's/^[[:space:]]*(#ATE_[A-Z_]+).*/\1/p' "$1"; }
 # vendor <output, under template/components> <upstream file>...: fetch, pin,
 # render the markers, wrap, write.
 vendor() {
-  local out="template/components/$1" f sums="" body="$work/body" known
+  local out="template/components/$1" f sums="" body="$work/body" known at
   shift
   : >"$body"
   for f in "$@"; do
     curl -fsSL "$raw/$f" -o "$work/upstream"
-    sums="$sums#   $f  $(shasum -a 256 "$work/upstream" | awk '{print $1}')"$'\n'
+    at=""
+    if [ -n "$(fix "$f" ref)" ]; then
+      yq 'select(.kind != "ConfigMap")' "$work/upstream" >"$work/pinned"
+      curl -fsSL "$(raw_fix "$f")" -o "$work/upstream"
+      yq 'select(.kind != "ConfigMap")' "$work/upstream" | cmp -s - "$work/pinned" \
+        || { echo "$f: $(fix "$f" tag) changes more than its ConfigMaps, so it needs that release's images" >&2; exit 1; }
+      at="  from $(fix "$f" tag) ($(fix "$f" ref | cut -c1-7)), for its fix"
+    fi
+    sums="$sums#   $f  $(shasum -a 256 "$work/upstream" | awk '{print $1}')$at"$'\n'
     [ -s "$body" ] && printf '\n---\n' >>"$body"
     cat "$work/upstream" >>"$body"
   done
