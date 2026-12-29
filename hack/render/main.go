@@ -176,7 +176,7 @@ type Data struct {
 	// only on a request that came through the edge (workspace TODO 473, F4;
 	// infrared-docs-internal ADR 0066 D2). The infrared route then has a first
 	// rule for the API's paths with the HTTPRouteFilter infrared-edge-proof,
-	// and the ClientTrafficPolicy edge strips any copy a client sent. ""
+	// and the ClientTrafficPolicy edge strips any copy of it a client sent. ""
 	// renders as before, and an operator leaves it out of the data.
 	EdgeProofSecret string `json:"EdgeProofSecret,omitempty"`
 	// PrivateEdge is the Installation's spec.privateEdge on a gateway edge

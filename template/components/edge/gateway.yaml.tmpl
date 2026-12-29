@@ -296,16 +296,21 @@ spec:
   timeout:
     http:
       requestTimeout: 0s
-[[- if and $infrared .EdgeProofSecret ]]
 ---
-# The edge's proof (routes.yaml): before routing, on every listener, Envoy
-# drops any X-Infrared-Edge-Proof a client sent, so only the edge's own stamp
-# on the API's paths reaches Infrared, which the filter's overwrite ensures as
-# well. Its other settings stay at the listeners' defaults. Envoy Gateway takes
+# The headers only Infrared may set on a visit: before routing, on every
+# listener, a ListenerSet's included, Envoy drops the copy a client sent.
+# X-Infrared-Checked is what the sign-in check puts on a visit it let in to a
+# zone behind sign-in, and the zone's route may ask for it.
+[[- if and $infrared .EdgeProofSecret ]]
+# X-Infrared-Edge-Proof is the edge's proof (routes.yaml): only the edge's own
+# stamp on the API's paths reaches Infrared, which the filter's overwrite
+# ensures as well.
+[[- end ]]
+# Its other settings stay at the listeners' defaults. Envoy Gateway takes
 # one ClientTrafficPolicy for the Gateway as a whole, and one that names a
-# listener takes that listener over: a later policy for the edge keeps this
-# removal. Envoy Gateway answers 500 on every route of a listener whose policy
-# it cannot translate, so it holds this removal and nothing else.
+# listener takes that listener over: a later policy for the edge keeps every
+# removal here. Envoy Gateway answers 500 on every route of a listener whose
+# policy it cannot translate, so it holds the removals and nothing else.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: ClientTrafficPolicy
 metadata:
@@ -321,6 +326,8 @@ spec:
   headers:
     earlyRequestHeaders:
       remove:
+        - X-Infrared-Checked
+[[- if and $infrared .EdgeProofSecret ]]
         - X-Infrared-Edge-Proof
 [[- end ]]
 [[- else -]]

@@ -2072,6 +2072,12 @@ func TestZoneEdges(t *testing.T) {
 	if !strings.Contains(got["components/zone-edge/gateway.yaml"], "hostname: \"*.darkshift.cloud\"") {
 		t.Error("gateway.yaml: the listener takes *.darkshift.cloud")
 	}
+	// The one ClientTrafficPolicy, for the Gateway as a whole: a client's own X-Infrared-Checked goes before routing.
+	if gw, want := got["components/zone-edge/gateway.yaml"], "  targetRefs:\n    - group: gateway.networking.k8s.io\n      kind: Gateway\n"+
+		"      name: edge\n  headers:\n    earlyRequestHeaders:\n      remove:\n        - X-Infrared-Checked\n"; !strings.HasSuffix(gw, want) ||
+		strings.Count(gw, "kind: ClientTrafficPolicy\n") != 1 {
+		t.Errorf("gateway.yaml: the ClientTrafficPolicy edge drops a client's X-Infrared-Checked, and nothing else (%q):\n%s", want, gw)
+	}
 	// edge-auth's ConfigMap is kustomize's, named by its contents, so a change to nginx.conf rolls the pods.
 	if k := got["components/zone-edge/kustomization.yaml"]; !strings.Contains(k, "configMapGenerator:\n  - name: edge-auth\n") ||
 		!strings.Contains(k, "      - nginx.conf=edge-auth.conf\n") || strings.Contains(got["components/zone-edge/auth.yaml"], "kind: ConfigMap") {
