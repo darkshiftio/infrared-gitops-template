@@ -1746,7 +1746,12 @@ it.
   own write series (`vmagent_remotewrite_*`) name each URL rather than
   `1:secret-url` (`remoteWriteSettings.showURL`), since a URL carries no
   secret (the token is a header): the API's `GET /v1/telemetry` reads the
-  plane's last accepted write by it. Its
+  plane's last accepted write by it. It writes to the plane once every 15 s
+  (`remoteWriteSettings.flushInterval`, from the URL's one queue), not once a
+  second from each of the node's CPUs, vmagent's defaults: each write is a
+  request through the plane's public edge. The interval is vmagent's one for
+  every URL, so VMSingle has its samples up to 15 s later too, within the 30 s
+  a query leaves out; it keeps four queues. Its
   write relabeling (`inlineUrlRelabelConfig`) keeps exactly the telemetry
   component's keep list and nothing of the rest this vmagent scrapes: it
   marks a series to keep, then keeps the marked alone. Marked are
@@ -1775,17 +1780,18 @@ it.
   `monitoring` that remote-writes everything to that URL as that platform,
   with the bearer token from the Secret `telemetry-token`, which this repo
   never holds, and a disk buffer; its own write series name the URL
-  (`-remoteWrite.showURL`). It scrapes Infrared's metrics ports every
-  30 s and keeps the series the Fleet dashboard names and a few beside them
-  (the operator's reconcile and workqueue totals, process memory and CPU,
-  Infrared's own `infrared_` series), not the rest of controller-runtime's, the
-  Go runtime's or the process registry, which were most of a Mac's 4,100
-  series; the kubelet's cAdvisor series for `ir-org-*` pods every 10 s, so that
-  a runner Job of a few seconds shows; and itself every 30 s, keeping its write
-  path's health. `make verify` checks that every series the dashboard names for
-  those jobs is kept. It also takes OpenTelemetry metrics from a person's
-  Claude Code sessions and the localred app, and drops `user.email`,
-  `user.id` and `organization.id` from them.
+  (`-remoteWrite.showURL`). It writes once every 15 s, from one queue
+  (`-remoteWrite.flushInterval`, `-remoteWrite.queues`). It scrapes Infrared's
+  metrics ports every 30 s and keeps the series the Fleet dashboard names and a
+  few beside them (the operator's reconcile and workqueue totals, process
+  memory and CPU, Infrared's own `infrared_` series), not the rest of
+  controller-runtime's, the Go runtime's or the process registry, which were
+  most of a Mac's 4,100 series; the kubelet's cAdvisor series for `ir-org-*`
+  pods every 10 s, so that a runner Job of a few seconds shows; and itself
+  every 30 s, keeping its write path's health. `make verify` checks that every
+  series the dashboard names for those jobs is kept. It also takes
+  OpenTelemetry metrics from a person's Claude Code sessions and the localred
+  app, and drops `user.email`, `user.id` and `organization.id` from them.
 
 ### Grafana's sign-in through Infrared
 

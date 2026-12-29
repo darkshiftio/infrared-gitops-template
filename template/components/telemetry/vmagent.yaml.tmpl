@@ -257,6 +257,12 @@ spec:
             - -remoteWrite.tmpDataPath=/var/lib/vmagent
             - -remoteWrite.maxDiskUsagePerURL=800MiB
             - -remoteWrite.maxHourlySeries=50000
+            # One write every 15 s, not one a second from each of the node's
+            # CPUs, vmagent's defaults: each is a request through the plane's
+            # public edge (workspace TODO 1412). Each queue has an interval of
+            # its own, so it takes both.
+            - -remoteWrite.flushInterval=15s
+            - -remoteWrite.queues=1
             - -opentelemetry.usePrometheusNaming
             - -httpListenAddr=:8429
           ports:
