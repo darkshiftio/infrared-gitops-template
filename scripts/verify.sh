@@ -1023,6 +1023,14 @@ for v in "${variants[@]}"; do
       else
         bad "$variant: the metrics stack's vmagent does not write to $tele_url with the token, the buffer and showURL: $(sel "$vm_app" "$vo.vmagent | tojson")"
       fi
+      # Each queue flushes by itself, so the interval holds the number of writes
+      # down only with the queues named, and VMSingle's too: the operator writes
+      # 0 for a URL without one, which vmagent takes as 1 (workspace TODO 1412).
+      if [ "$(sel "$vm_app" "$vo.vmagent | [.spec.remoteWriteSettings.flushInterval, .additionalRemoteWrites[0].queues, .spec.remoteWriteSettings.queues] | join(\" \")")" = "15s 1 4" ]; then
+        ok "$variant: the metrics stack's vmagent writes to $tele_url from one queue every 15 s, and VMSingle keeps four"
+      else
+        bad "$variant: the metrics stack's vmagent does not write to $tele_url from one queue every 15 s beside VMSingle's four"
+      fi
     elif [ "$rw_count" = 0 ] && [ "$(sel "$vm_app" "$vo.vmagent.spec | has(\"remoteWriteSettings\")")" = false ]; then
       ok "$variant: the metrics stack's vmagent writes to no plane without a telemetry URL, and its settings are the chart's"
     else
@@ -1047,6 +1055,11 @@ for v in "${variants[@]}"; do
       ok "$variant: telemetry renders a vmagent writing to $tele_url as platform $tele_platform"
     else
       bad "$variant: telemetry does not render the vmagent for $tele_url as platform $tele_platform"
+    fi
+    if grep -q -- '^            - -remoteWrite.flushInterval=15s$' "$tele_vm" && grep -q -- '^            - -remoteWrite.queues=1$' "$tele_vm"; then
+      ok "$variant: telemetry's vmagent writes from one queue every 15 s"
+    else
+      bad "$variant: telemetry's vmagent does not write from one queue every 15 s"
     fi
   elif grep -q '^kind:' "$tele_app" "$tele_vm" "$tele_kust" 2>/dev/null; then
     bad "$variant: telemetry holds objects without a telemetry URL or beside the metrics stack"
@@ -5319,11 +5332,11 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
   if helm template victoria-metrics-k8s-stack "$work/vmks-chart/victoria-metrics-k8s-stack" -n monitoring \
       -f "$work/vmks-plane-values.yaml" >"$work/vmks-plane.yaml" 2>"$work/vmks-plane.err"; then
     [ "$(yq -N -o json -I0 'select(.kind == "VMAgent") | .spec.remoteWrite' "$work/vmks-plane.yaml" \
-        | jq -r '[.[] | .url + (if .bearerTokenSecret then " token=" + .bearerTokenSecret.name + "/" + .bearerTokenSecret.key + " buffer=" + .maxDiskUsage + " relabels=" + (.inlineUrlRelabelConfig | length | tostring) else "" end)] | sort | join(" ")')" \
-        = "http://vmsingle-victoria-metrics-k8s-stack.monitoring.svc.cluster.local.:8428/api/v1/write https://infrared.example.com/api/v1/telemetry/write token=telemetry-token/token buffer=800MiB relabels=9" ] \
+        | jq -r '[.[] | .url + (if .bearerTokenSecret then " token=" + .bearerTokenSecret.name + "/" + .bearerTokenSecret.key + " buffer=" + .maxDiskUsage + " queues=" + (.queues | tostring) + " relabels=" + (.inlineUrlRelabelConfig | length | tostring) else "" end)] | sort | join(" ")')" \
+        = "http://vmsingle-victoria-metrics-k8s-stack.monitoring.svc.cluster.local.:8428/api/v1/write https://infrared.example.com/api/v1/telemetry/write token=telemetry-token/token buffer=800MiB queues=1 relabels=9" ] \
       && [ "$(yq -N -r 'select(.kind == "VMAgent") | .spec.externalLabels | .cluster + "," + .platform' "$work/vmks-plane.yaml")" = demo-te,demo-mac ] \
-      && [ "$(yq -N -r 'select(.kind == "VMAgent") | .spec.remoteWriteSettings.showURL' "$work/vmks-plane.yaml")" = true ] \
-      && ok "telemetry-metrics: the monitoring chart gives vmagent VMSingle's write and the plane's, with the token, the buffer and the relabeling, as platform demo-mac, the URLs shown" \
+      && [ "$(yq -N -o json -I0 'select(.kind == "VMAgent") | .spec.remoteWriteSettings' "$work/vmks-plane.yaml" | jq -c -S .)" = '{"flushInterval":"15s","queues":4,"showURL":true}' ] \
+      && ok "telemetry-metrics: the monitoring chart gives vmagent VMSingle's write and the plane's, with the token, the buffer, its one queue and the relabeling, as platform demo-mac, the URLs shown and a write every 15 s" \
       || bad "telemetry-metrics: the monitoring chart's VMAgent lacks the plane's write beside VMSingle's: $(yq -N -o json -I0 'select(.kind == "VMAgent") | .spec.remoteWrite' "$work/vmks-plane.yaml")"
     am_cfg="$(yq -N -r 'select(.kind == "Secret" and .metadata.name == "vmalertmanager-victoria-metrics-k8s-stack") | .stringData["alertmanager.yaml"]' "$work/vmks-plane.yaml")"
     [ "$(yq -r '.route.receiver + " " + .receivers[0].webhook_configs[0].url + " " + .receivers[0].webhook_configs[0].http_config.authorization.credentials_file + " " + (.receivers | length | tostring)' <<<"$am_cfg")" \
