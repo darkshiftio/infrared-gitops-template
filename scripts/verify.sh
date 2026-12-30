@@ -278,7 +278,8 @@
 #     the same but for that, byte for byte. On every install: VMSingle's caps
 #     on labels a series and new series an hour and a day; the Alertmanager's
 #     root route to the API's platform receiver with the operator's token
-#     mounted, which the org routes merge into, and a builds namespace's
+#     mounted, which the org routes merge into, an alert about an org's own
+#     namespace and no Product kept on it, and a builds namespace's
 #     waiting or unready pods routed to none; the VMRule infrared-platform
 #     (the API, the operator, the store, the conformance runs, and with a URL
 #     the writes), every rule with severity and infrared_platform and none
@@ -940,12 +941,12 @@ for v in "${variants[@]}"; do
       || bad "$variant: VMSingle's caps are missing or wrong: $(sel "$vm_app" "$vo.vmsingle.spec.extraArgs | tojson")"
     if [ "$(sel "$vm_app" "$vo.alertmanager | .config.route.receiver + \" \" + .config.receivers[0].name + \" \" + .config.receivers[0].webhook_configs[0].url + \" \" + (.config.receivers[0].webhook_configs[0].send_resolved | tostring) + \" \" + .config.receivers[0].webhook_configs[0].http_config.authorization.type + \" \" + .config.receivers[0].webhook_configs[0].http_config.authorization.credentials_file + \" \" + (.spec.secrets | join(\",\"))")" \
         = "infrared-platform infrared-platform http://infrared-api.infrared.svc:8080/v1/webhooks/alertmanager/_platform true Bearer /etc/vm/secrets/infrared-alert-webhook/token infrared-alert-webhook" ] \
-      && [ "$(sel "$vm_app" "$vo.alertmanager.config | (.route.group_by | join(\",\")) + \" \" + .route.group_wait + \" \" + .route.group_interval + \" \" + .route.repeat_interval + \" \" + (.receivers | length | tostring) + \" \" + ((.route.routes // []) | length | tostring)")" = "alertname,severity 30s 5m 4h 2 6" ] \
+      && [ "$(sel "$vm_app" "$vo.alertmanager.config | (.route.group_by | join(\",\")) + \" \" + .route.group_wait + \" \" + .route.group_interval + \" \" + .route.repeat_interval + \" \" + (.receivers | length | tostring) + \" \" + ((.route.routes // []) | length | tostring)")" = "alertname,severity 30s 5m 4h 2 7" ] \
       && [ "$(sel "$vm_app" "$vo.alertmanager.config | [.route.routes[] | .receiver + \" \" + (.matchers | join(\",\"))] + [.receivers[1].name + \" \" + (.receivers[1] | length | tostring)] | join(\";\")")" \
-        = 'none alertname=~"Watchdog|InfoInhibitor";none severity=~"info|none";none alertname=~"KubeContainerWaiting|KubePodNotReady",namespace=~"builds|builds-.*";none alertname="KubePersistentVolumeFillingUp",namespace=~"builds|builds-.*|infrared-builds",persistentvolumeclaim=~".+-cache";none alertname="ScrapePoolHasNoTargets",scrape_job=~"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*";none alertname="ScrapePoolHasNoTargets",scrape_job=~"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*";none 1' ] \
+        = 'none alertname=~"Watchdog|InfoInhibitor";none severity=~"info|none",infrared_product="";none alertname=~"KubeContainerWaiting|KubePodNotReady",namespace=~"builds|builds-.*";none alertname="KubePersistentVolumeFillingUp",namespace=~"builds|builds-.*|infrared-builds",persistentvolumeclaim=~".+-cache";none alertname="ScrapePoolHasNoTargets",scrape_job=~"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*";none alertname="ScrapePoolHasNoTargets",scrape_job=~"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*";infrared-platform namespace=~"ir-org-.+",infrared_product="";none 1' ] \
       && [ "$(sel "$vm_app" "$vo.alertmanager.config.inhibit_rules | [.[] | (.source_matchers | join(\",\")) + \" > \" + (.target_matchers | join(\",\")) + \" = \" + ((.equal // []) | join(\",\"))] | join(\";\")")" \
         = 'alertname="TargetDown" > alertname=~"TooManyScrapeErrors|TooManyLogs",job=~"vmagent.*" = ;alertname="KubeDeploymentReplicasMismatch" > alertname="KubePodNotReady" = namespace' ]; then
-      ok "$variant: the Alertmanager's root route takes the install's own alerts to the API's platform receiver, the operator's token mounted, and Watchdog, InfoInhibitor, info alerts, a builds namespace's waiting or unready pods, a full build cache and a pool empty by design (scrape-proof, cadvisor-spot, zone-apps) to none; TargetDown mutes vmagent's scrape errors and warn logs, and a Deployment short of replicas its namespace's unready pods"
+      ok "$variant: the Alertmanager's root route takes the install's own alerts to the API's platform receiver, the operator's token mounted, one about an org's own namespace and no Product among them, and Watchdog, InfoInhibitor, info alerts about no Product, a builds namespace's waiting or unready pods, a full build cache and a pool empty by design (scrape-proof, cadvisor-spot, zone-apps) to none; TargetDown mutes vmagent's scrape errors and warn logs, and a Deployment short of replicas its namespace's unready pods"
     else
       bad "$variant: the Alertmanager's root route or its receiver is wrong: $(sel "$vm_app" "$vo.alertmanager | tojson")"
     fi
@@ -5243,7 +5244,7 @@ slack_q() {
   yq -o json -I0 '.spec.source.helm.valuesObject.alertmanager' "$1/registry/clusters/$2/components/victoria-metrics-k8s-stack.yaml" | jq -c "$3"
 }
 gw_incidents="https://$gw_host/incidents?org=demo-org"
-want_slack_routes='["none","none","none","none","none","none","slack infrared_slack=\"true\" continue=true repeat=24h","infrared-platform infrared_slack=\"true\" continue=false repeat=-"]'
+want_slack_routes='["none","none","none","none","none","none","slack infrared_slack=\"true\" continue=true repeat=24h","infrared-platform infrared_slack=\"true\" continue=false repeat=-","infrared-platform namespace=~\"ir-org-.+\",infrared_product=\"\" continue=false repeat=-"]'
 got_slack_routes="$(slack_q "$work/alerts-slack-gw" demo-gw '[.config.route.routes[] | .receiver + (if .receiver == "none" then "" else " " + (.matchers | join(",")) + " continue=" + ((.continue // false) | tostring) + " repeat=" + (.repeat_interval // "-") end)]')"
 want_slack_rcv="$(jq -cn --arg u "$gw_incidents" '{"names":["infrared-platform","none","slack"],"file":"/etc/vm/secrets/infrared-alerts-slack/url","resolved":true,"username":"Infrared",
   "color":"{{ template \"infrared.slack.color\" . }}","title":"{{ template \"infrared.slack.title\" . }}","text":"{{ template \"infrared.slack.text\" . }}",
@@ -5391,19 +5392,19 @@ fi
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
 # selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 29 lines that go
+# writes-failing rule alone. Text first, comments aside: the 30 lines that go
 # are the label, the twelve rules' expressions, the seven lines of the copy of
-# Grype's database's since and cost that query the store, the five lines of
-# infrared-kubernetes's KubeJobFailed that name the platform, and the four of
-# its KubeContainerOOMKilled (three of its expression, one of its
-# description); then the values as JSON with those taken out or put back,
-# equal.
+# Grype's database's since and cost that query the store, the six lines of
+# infrared-kubernetes's KubeJobFailed that name the platform (five of its
+# expression, one of its description), and the four of its
+# KubeContainerOOMKilled (three and one); then the values as JSON with those
+# taken out or put back, equal.
 "$work/render" -out "$work/plane-on" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/telemetry-metrics.json" >/dev/null
 "$work/render" -out "$work/plane-off" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/stores.json" >/dev/null
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 29 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 30 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
@@ -5551,14 +5552,18 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
       || bad "gcs-gke: TooHighChurnRate24h is still on: $(churn_off "$work/vmks-gke.yaml") / $(churn_off "$work/vmks.yaml")"
     # The chart's KubeJobFailed is off everywhere, and the VMRule
     # infrared-kubernetes fires it in its place: a CronJob's Job only while it
-    # is that CronJob's newest (workspace TODO 940).
+    # is that CronJob's newest (workspace TODO 940), one alert for one failing
+    # kind of Job, and none for a run's step (workspace TODO 1418).
     jobfailed_off() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
       | yq -r '.rules.common.rules.KubeJobFailed.enabled // .rules.rules.KubeJobFailed.enabled'; }
     jobfailed_rule() { yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-kubernetes") | .spec.groups[0].rules[] | select(.alert == "KubeJobFailed")' "$1"; }
     [ "$(jobfailed_off "$work/vmks-gke.yaml")" = false ] && [ "$(jobfailed_off "$work/vmks.yaml")" = false ] \
-      && jq -e '(.expr | contains("owner_kind=~\"CronJob|Cluster\"") and contains("kube_job_status_start_time") and contains("unless on (namespace, job_name)")) and .for == "15m" and .labels.severity == "warning" and (.labels | has("infrared_platform") | not)' <<<"$(jobfailed_rule "$work/vmks-gke.yaml")" >/dev/null \
+      && jq -e '(.expr | contains("owner_kind=~\"CronJob|Cluster\"") and contains("kube_job_status_start_time") and contains("unless on (namespace, job_name)")
+          and startswith("count by (namespace, jobs) (") and contains("owner_kind=~\"CronJob|Cluster|AgentWorkflowRun\"")
+          and contains("\"jobs\", \"$1$2\", \"job_name\", \"(summary-video|go-cache|security-evidence|security-rescan)-.+|(.+)-[0-9]{8}\""))
+        and .for == "15m" and .labels == {"severity": "warning"} and (.annotations.summary | contains("{{ $labels.namespace }}/{{ $labels.jobs }}"))' <<<"$(jobfailed_rule "$work/vmks-gke.yaml")" >/dev/null \
       && [ -n "$(jobfailed_rule "$work/vmks.yaml")" ] \
-      && ok "gcs-gke: the chart's KubeJobFailed is off; infrared-kubernetes fires it for a CronJob's or a Cluster's newest Job alone, on GKE and elsewhere" \
+      && ok "gcs-gke: the chart's KubeJobFailed is off; infrared-kubernetes fires it for a CronJob's or a Cluster's newest Job alone, once for a CronJob's Jobs and for each kind made by commit or image, and for no run's step, on GKE and elsewhere" \
       || bad "gcs-gke: KubeJobFailed is not replaced: $(jobfailed_off "$work/vmks-gke.yaml") / $(jobfailed_rule "$work/vmks-gke.yaml")"
     # The chart's KubeContainerWaiting is off everywhere, and the VMRule
     # infrared-kubernetes fires it for a pod that has not ended.
@@ -5641,7 +5646,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
     [ "$(yq -r '.route.receiver + " " + .receivers[0].webhook_configs[0].url + " " + .receivers[0].webhook_configs[0].http_config.authorization.credentials_file + " " + (.receivers | length | tostring)' <<<"$am_cfg")" \
         = "infrared-platform http://infrared-api.infrared.svc:8080/v1/webhooks/alertmanager/_platform /etc/vm/secrets/infrared-alert-webhook/token 2" ] \
       && [ "$(yq -o json -I0 '[.route.routes[] | .receiver + " " + (.matchers | join(","))]' <<<"$am_cfg")" \
-        = '["none alertname=~\"Watchdog|InfoInhibitor\"","none severity=~\"info|none\"","none alertname=~\"KubeContainerWaiting|KubePodNotReady\",namespace=~\"builds|builds-.*\"","none alertname=\"KubePersistentVolumeFillingUp\",namespace=~\"builds|builds-.*|infrared-builds\",persistentvolumeclaim=~\".+-cache\"","none alertname=\"ScrapePoolHasNoTargets\",scrape_job=~\"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*\"","none alertname=\"ScrapePoolHasNoTargets\",scrape_job=~\"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*\""]' ] \
+        = '["none alertname=~\"Watchdog|InfoInhibitor\"","none severity=~\"info|none\",infrared_product=\"\"","none alertname=~\"KubeContainerWaiting|KubePodNotReady\",namespace=~\"builds|builds-.*\"","none alertname=\"KubePersistentVolumeFillingUp\",namespace=~\"builds|builds-.*|infrared-builds\",persistentvolumeclaim=~\".+-cache\"","none alertname=\"ScrapePoolHasNoTargets\",scrape_job=~\"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*\"","none alertname=\"ScrapePoolHasNoTargets\",scrape_job=~\"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*\"","infrared-platform namespace=~\"ir-org-.+\",infrared_product=\"\""]' ] \
       && [ "$(yq -r '.inhibit_rules | length' <<<"$am_cfg")" = 2 ] \
       && [ "$(yq -o json -I0 '.receivers[1]' <<<"$am_cfg")" = '{"name":"none"}' ] \
       && [ "$(yq -N -r 'select(.kind == "VMAlertmanager") | (.spec.secrets | join(",")) + " " + .spec.configSecret' "$work/vmks-plane.yaml")" = "infrared-alert-webhook vmalertmanager-victoria-metrics-k8s-stack" ] \

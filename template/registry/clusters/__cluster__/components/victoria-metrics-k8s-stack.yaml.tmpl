@@ -370,9 +370,9 @@ spec:
                 readOnly: true
 [[- end ]]
           # The root route (infrared-docs-internal ADR 0069 T9; workspace TODO
-          # 429). Each org's alerts take the org's own route first: the
+          # 429). Each org's alerts, its Products', take the org's own route: the
           # VMAlertmanagerConfig the operator writes in the org's namespace,
-          # which the VictoriaMetrics operator merges in here as a sub-route
+          # which the VictoriaMetrics operator merges in after these routes
           # with a matcher on that namespace. Every other alert, the install's
           # own (the chart's Kubernetes rules, the metrics' copy's, the API's,
           # the operator's, the store's and the writes to the plane, the VMRule
@@ -384,9 +384,12 @@ spec:
           # Noise goes to the receiver none, which sends nowhere: the chart's
           # Watchdog, which always fires to prove the path works, InfoInhibitor,
           # which only mutes info alerts, and every alert of severity info or
-          # none, such as a recording rule that produces no data. On
-          # infrared-cp-google on 2026-11-06 these were 20 of 29 open Incidents,
-          # none asking anything of a person. The API drops them too.
+          # none about no Product, such as a recording rule that produces no
+          # data. On infrared-cp-google on 2026-11-06 these were 20 of 29 open
+          # Incidents, none asking anything of a person. The API drops them too.
+          # A Product's info alert keeps its org's route: InfraredAgentOutOfMemory,
+          # for which the API opens an info Incident on the Product, uninvestigated,
+          # never reached it until workspace TODO 1488.
           config:
             route:
               receiver: infrared-platform
@@ -401,6 +404,7 @@ spec:
                 - receiver: none
                   matchers:
                     - severity=~"info|none"
+                    - infrared_product=""
                 # A build's pods in an org's builds namespace, builds-<org>:
                 # kpack's pod for a build that failed stays in Init:Error, and
                 # the chart's KubeContainerWaiting and KubePodNotReady fire on
@@ -472,6 +476,19 @@ spec:
                   matchers:
                     - infrared_slack="true"
 [[- end ]]
+                # Something in an org's own namespace, ir-org-<org>, that is
+                # about no Product: Infrared's own Jobs for the org, such as
+                # the fill of a Go build cache. The org's route, which the
+                # VictoriaMetrics operator puts after these, would take it by
+                # its namespace, and the API opens an Incident there for a
+                # Product's alert alone, so it was dropped unseen: on one
+                # install 54 in a month, 45 of them caches that had failed for
+                # nine days (workspace TODO 1488). It is the install's own, and
+                # goes where the rest of those go.
+                - receiver: infrared-platform
+                  matchers:
+                    - namespace=~"ir-org-.+"
+                    - infrared_product=""
             # One cause, one Incident (workspace TODO 1045). A target vmagent
             # cannot scrape fires TargetDown, and with it vmagent's own
             # TooManyScrapeErrors and TooManyLogs (each failed scrape is a
@@ -1825,10 +1842,18 @@ spec:
           # Jobs, which a Cluster owns and keeps for a week, alert the same
           # way: a plan that timed out alerted for that week though the
           # Cluster's next plan and apply passed (saas, install-82zsb and
-          # install-xg2lr; workspace TODO 1045). No infrared_platform label and the Job's
-          # own namespace, so an org's Job takes the org's route, as the
-          # chart's did. The platform label keeps it to this install's own
-          # series.
+          # install-xg2lr; workspace TODO 1045). The platform label keeps it to
+          # this install's own series.
+          #
+          # One failure is one alert (workspace TODO 1418). The label jobs is
+          # the Job's name, less the time a CronJob ends it with, and for the
+          # Jobs the operator makes for each commit or each image, the summary
+          # videos, the Go build caches, the security evidence and its rescans,
+          # their kind alone. With an alert for each Job, one cause on one
+          # install opened 97 Incidents in two weeks, each investigated and
+          # each resolved only because the Job was deleted; replayed there, all
+          # the failed Jobs of those weeks open 21 where they opened 169. A
+          # run's step is left out: its run says that it failed.
           - apiVersion: operator.victoriametrics.com/v1beta1
             kind: VMRule
             metadata:
@@ -1840,23 +1865,39 @@ spec:
                   rules:
                     - alert: KubeJobFailed
                       expr: |-
-                        (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
-                        unless on (namespace, job_name)
-                          kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"}
-                        or
-                        (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
-                        and on (namespace, job_name)
-                        (
-                            max by (namespace, job_name, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"})
-                          == on (namespace, owner_name) group_left ()
-                            max by (namespace, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"})
+                        count by (namespace, jobs) (
+                          label_replace(
+                            label_replace(
+                              (
+                                (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
+                                unless on (namespace, job_name)
+                                  kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster|AgentWorkflowRun", platform="[[ $platform ]]"}
+                                or
+                                (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
+                                and on (namespace, job_name)
+                                (
+                                    max by (namespace, job_name, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"})
+                                  == on (namespace, owner_name) group_left ()
+                                    max by (namespace, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"})
+                                )
+                              ),
+                              "jobs", "$1", "job_name", "(.+)"
+                            ),
+                            "jobs", "$1$2", "job_name", "(summary-video|go-cache|security-evidence|security-rescan)-.+|(.+)-[0-9]{8}"
+                          )
                         )
                       for: 15m
                       labels:
                         severity: warning
                       annotations:
-                        summary: Job failed to complete.
-                        description: "Job {{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.job_name }}` }} failed to complete. A CronJob's Job, or a Cluster's, alerts only while it is its owner's newest: the next run's start ends the alert."
+                        summary: "Job {{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.jobs }}` }} failed to complete."
+                        description: >-
+                          Failed now: {{ `{{ $value }}` }}, the newest{{ `{{ range query (printf "topk(3, max by (job_name) (kube_job_status_start_time{job=\"kube-state-metrics\", platform=\"[[ $platform ]]\", namespace=\"%s\", job_name=~\"%s(-.+)?\"} and on (namespace, job_name) kube_job_failed{job=\"kube-state-metrics\", condition=\"true\", platform=\"[[ $platform ]]\"} > 0))" $labels.namespace $labels.jobs) }} {{ . | label "job_name" }}{{ end }}` }}.
+                          A CronJob's Job, or a Cluster's, alerts only while it is its owner's newest: the next run's
+                          start ends the alert. One alert stands for every Job of a CronJob, and for every
+                          summary-video, go-cache, security-evidence and security-rescan Job of the namespace. A failed
+                          Job is deleted in time, which ends the alert though nothing is fixed: when it comes back, it is
+                          the same failure.
                     # KubeContainerWaiting, in place of the chart's
                     # (defaultRules, above): upstream's expression, less the
                     # pods that ended. A container of theirs waits for nothing.

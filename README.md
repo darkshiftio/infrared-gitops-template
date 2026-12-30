@@ -2011,11 +2011,15 @@ VMAlertmanager mounts every Secret it is given (the pod waits for it); grouped
 by `alertname` and `severity`, `group_wait` 30s, `group_interval` 5m,
 `repeat_interval` 4h. The API opens an Incident on the platform org's own
 Product (the chart's `observability.platformProduct`), or an install-wide one
-where the install holds none. Each org's alerts keep their own route first: the
-VMAlertmanagerConfig `infrared-incidents` the operator writes in the org's
-namespace, which the VictoriaMetrics operator merges in as a sub-route with a
-matcher on that namespace, so an alert that matches it never reaches the root's
-receiver. Before this the chart's default sent everything unrouted to a
+where the install holds none. Each org's alerts, its Products', keep their own
+route: the VMAlertmanagerConfig `infrared-incidents` the operator writes in the
+org's namespace, which the VictoriaMetrics operator merges in after the routes
+here with a matcher on that namespace, so an alert that matches it never reaches
+the root's receiver. The API opens an Incident there for an alert with
+`infrared_product` alone, so an alert about an org's own namespace
+(`ir-org-<org>`) and no Product, such as one of Infrared's own Jobs for the org,
+has a route to `infrared-platform` before it; until workspace TODO 1488 it was
+dropped unseen. Before this the chart's default sent everything unrouted to a
 blackhole.
 
 The rules are the VMRule `monitoring/infrared-platform`, each on this install's
@@ -2087,6 +2091,17 @@ pod whose init container failed keeps its other containers in
 namespace (`builds-<org>`) go to the receiver `none`: a failed build's pod
 stays in `Init:Error`, and the Build reports the failure to the org.
 
+The chart's `KubeJobFailed` is off as well, and `infrared-kubernetes` fires it:
+a Job no CronJob and no Cluster owns alerts while it stands failed, and one of
+theirs only while it is its owner's newest.
+One failure is one alert (workspace TODO 1418): the label `jobs` is the Job's
+name less the time a CronJob ends it with, and for the Jobs the operator makes
+for each commit or image (`summary-video-*`, `go-cache-*`,
+`security-evidence-*`, `security-rescan-*`) their kind alone. A run's step is
+left out, since its run says that it failed. A failed Job is deleted in time,
+which ends its alert though nothing is fixed, so an alert that comes back is
+the same failure; within 6 hours it reopens the same Incident.
+
 `infrared-kubernetes` adds one alert the chart has no like of:
 `KubeContainerOOMKilled` (warning; workspace TODO 1487), for a container
 restarted three times or more in a day whose last end was `OOMKilled`. The
@@ -2097,8 +2112,7 @@ alerted. It counts a pod's restarts now less the fewest of the last day, since
 There is one alert for each container name of a namespace, so a workload's pods
 share an Incident and the next pod of a rollout opens no other. Its description
 names the pods last killed this way, each with its memory limit. It ends by
-itself when the pod is replaced, or when a day holds fewer than three. An org's
-own containers take the org's route.
+itself when the pod is replaced, or when a day holds fewer than three.
 
 ### Slack
 
