@@ -1653,7 +1653,8 @@ spec:
           # template no conformance run has passed in 36 hours, the copy of
           # Grype's database more than 36 hours old or, while it is on, none, a
           # model key Anthropic refuses, an audit of the night that failed,
-          # Applications Argo CD has not brought to rest for an hour, a
+          # Applications Argo CD has not brought to rest for an hour, an actor
+          # of Agent Substrate's no run is at work in, a
           # SeaweedFS server short of disk or much fuller than another[[ if $certManager ]], a
           # certificate a day past its renewal[[ end ]][[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
           # VMSingle's own) refused for 15 minutes[[ end ]]. The operator writes the
@@ -1994,6 +1995,28 @@ spec:
                           Not at rest now, ten at most:{{ `{{ range query "sort_by_label(limitk(10, max by (name, sync_status, health_status) (argocd_app_info{job=\"argocd-metrics\", platform=\"[[ $platform ]]\", project!~\"products|org-.+\", autosync_enabled=\"true\", sync_status!=\"Synced\"} or argocd_app_info{job=\"argocd-metrics\", platform=\"[[ $platform ]]\", project!~\"products|org-.+\", health_status!~\"Healthy|Suspended\"})), \"name\")" }} {{ . | label "name" }} ({{ . | label "sync_status" }}, {{ . | label "health_status" }}){{ end }}` }}.
                           What each holds goes on running as it was. The Application's status.conditions say why it does
                           not sync, and status.resources which object is unhealthy.
+                    # An actor of Agent Substrate's that no run is at work in
+                    # (workspace TODO 1527; README "An install's own alerts"). A run's
+                    # steps go one after the other, so there are never more steps on
+                    # actors than runs at work. The operator lost sight of one, which
+                    # held its worker for 2.7 days before anyone looked. An hour is six
+                    # rounds of the operator's sweep, which ends such an attempt.
+                    - alert: InfraredActorLeftBehind
+                      expr: |-
+                        max(infrared_actor_pool_steps{job="infrared-operator", platform="[[ $platform ]]"})
+                        > (sum(infrared_runs{job="infrared-operator", platform="[[ $platform ]]", phase="Running"}) or vector(0))
+                      for: 1h
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "{{ `{{ $value }}` }} agent step(s) have held an actor of Agent Substrate's for an hour, and fewer runs than that are at work."
+                        description: >-
+                          The operator ends a step's attempt with its step, and its sweep, every ten minutes, one whose run
+                          has ended. An attempt that stays keeps its actor and a worker from the steps that need one, and its
+                          agent may go on spending. It is a Secret in its org's namespace with the label
+                          infrared.darkshift.io/actor-attempt and without the annotation infrared.darkshift.io/ended. The
+                          operator's log (actor-sweep) says what the sweep could not do.
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown
                       expr: max(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})

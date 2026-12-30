@@ -2062,6 +2062,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredModelKeyRefused` | Anthropic refused a model call of one of the install's own orgs, or of one that reaches Claude through the install's federation, and no agent step of that org has succeeded since: the operator's `infrared_model_calls_total` with the error `invalid_request_error` (a key out of credit, or over a spend limit), `authentication_error`, `permission_error` or `billing_error`, against `infrared_step_attempts_total{outcome="succeeded"}`; its value is how many orgs | critical |
 | `InfraredDailyAuditFailed` | a step of the AgentWorkflow `daily-audit` failed in the last 25 hours, by `org`, at once: the operator's `infrared_step_attempts_total` with the outcome `failed` or `dead_lettered`. Not of an org that signed itself up, and not where Anthropic refused an audit's model call, which is the alert above | warning |
 | `InfraredApplicationsNotAtRest` | one or more of the install's own Argo CD Applications have not been in sync and healthy for 55 of the last 60 minutes, all of them in one alert: `argocd_app_info` (the scrape `argocd`) with a `sync_status` other than `Synced`, or a `health_status` other than `Healthy` or `Suspended`. Not an org's Products (the projects `products` and `org-<org>`), and not the sync of one a person took off automatic sync | warning |
+| `InfraredActorLeftBehind` | for an hour, more agent steps have held an actor of Agent Substrate's than runs are at work: the operator's `infrared_actor_pool_steps` above its `infrared_runs{phase="Running"}`; its value is how many steps | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -2137,6 +2138,16 @@ All of them are one alert, since a cause such as a repository that does not
 answer stops many: the `summary` counts them and the `description` names ten.
 Argo CD's own target is watched by the chart's `TargetDown`. The scrape keeps
 `argocd_app_info` alone, without the repository's address.
+
+`InfraredActorLeftBehind` (workspace TODO 1527) is for an actor of Agent
+Substrate's that its run no longer knows. The operator ends a step's attempt with
+the step, and its sweep, every ten minutes, one whose run has ended, so an hour
+says that both failed. Before this, one held a worker for 2.7 days. A run's steps
+go one after the other, so there are never more steps on actors than runs at
+work. A run at work hides a lost one while it lasts: on a busy install the alert
+may come only when the install rests. Without an elastic pool of workers
+(the chart's `runner.actors.maxWorkers`) the operator counts no steps, and it
+never fires.
 
 The chart's own `ServiceDown` and `TargetDown` fire beside these for the
 stack's components, and take the same route.
