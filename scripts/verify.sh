@@ -5424,21 +5424,22 @@ fi
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
 # selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 38 lines that go
+# writes-failing rule alone. Text first, comments aside: the 41 lines that go
 # are the label, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the seven lines of the copy of
 # Grype's database's since and cost that query the store, the certificates'
 # description, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
-# expression, one of its description), and the four each of its
-# KubeContainerOOMKilled and TooManyScrapeErrors (three and one); then the
-# values as JSON with those taken out or put back, equal.
+# expression, one of its description), the four each of its
+# KubeContainerOOMKilled and TooManyScrapeErrors (three and one), and the
+# three of its AlertmanagerFailedToSendAlerts (two and one); then the values
+# as JSON with those taken out or put back, equal.
 "$work/render" -out "$work/plane-on" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/telemetry-metrics.json" >/dev/null
 "$work/render" -out "$work/plane-off" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/stores.json" >/dev/null
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 38 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 41 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
@@ -5642,6 +5643,22 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
       ok "gcs-gke: the chart's TooManyScrapeErrors is off; infrared-kubernetes fires it for a target still there that failed most of its reads, on GKE and elsewhere"
     else
       bad "gcs-gke: TooManyScrapeErrors is not replaced: $(scrape_off "$work/vmks-gke.yaml") / $(scrape_rule "$work/vmks-gke.yaml")"
+    fi
+    # The chart's two alerts on Alertmanager's own messages are off everywhere,
+    # and infrared-kubernetes fires one for each kind of receiver, which leaves
+    # out a message cut off by a reload of the settings (workspace TODO 1487).
+    delivery_off() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
+      | yq -r '(.rules.rules // .rules.common.rules) as $r | [$r.AlertmanagerFailedToSendAlerts.enabled, $r.AlertmanagerClusterFailedToSendAlerts.enabled] | map(tostring) | join(" ")'; }
+    delivery_rule() { yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-kubernetes") | .spec.groups[0].rules[] | select(.alert == "AlertmanagerFailedToSendAlerts")' "$1"; }
+    delivery_right() { jq -e --arg p "$2" '(.expr | gsub("\\s+"; " ")) == "sum by (namespace, integration) (rate(alertmanager_notifications_failed_total{job=~\"vmalertmanager-.*\", reason!=\"contextCanceled\", platform=\"" + $p
+        + "\"}[15m])) / sum by (namespace, integration) (rate(alertmanager_notifications_total{job=~\"vmalertmanager-.*\", platform=\"" + $p + "\"}[15m])) > 0.01"
+      and .for == "5m" and .labels == {"severity": "warning"} and (.annotations.summary | contains("{{ $labels.integration }}"))
+      and (.annotations.description | contains("sum by (reason)") and contains("platform=\\\"" + $p + "\\\"") and contains("{{ . | label \"reason\" }}"))' <<<"$(delivery_rule "$1")" >/dev/null; }
+    if [ "$(delivery_off "$work/vmks-gke.yaml")" = "false false" ] && [ "$(delivery_off "$work/vmks.yaml")" = "false false" ] \
+      && delivery_right "$work/vmks-gke.yaml" "$(oom_platform "$work/vmks-gke-values.yaml")" && delivery_right "$work/vmks.yaml" "$(oom_platform "$work/vmks-values.yaml")"; then
+      ok "gcs-gke: the chart's two alerts on undelivered messages are off; infrared-kubernetes fires one, not for a message that a reload cut off, on GKE and elsewhere"
+    else
+      bad "gcs-gke: AlertmanagerFailedToSendAlerts is not replaced: $(delivery_off "$work/vmks-gke.yaml") / $(delivery_rule "$work/vmks-gke.yaml")"
     fi
     # Four of the chart's rules wait longer than upstream before firing; the
     # sync job puts spec.for over upstream's for.

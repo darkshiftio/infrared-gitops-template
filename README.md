@@ -2120,6 +2120,13 @@ every tenth target of a job down for ten minutes on end, so it sees neither one
 target of many nor one that keeps coming back for a moment; while it fires for
 a job, it mutes the other.
 
+And so are the chart's `AlertmanagerFailedToSendAlerts` and
+`AlertmanagerClusterFailedToSendAlerts`: an install has one Alertmanager, so one
+failure fired both, and both count a message that a reload of Alertmanager's
+settings cut off, which it sends again. `infrared-kubernetes` fires the first by
+the same name, once for each kind of receiver, when more than one message in a
+hundred failed for another reason. Its description names the reason.
+
 The chart's `KubeJobFailed` is off as well, and `infrared-kubernetes` fires it:
 a Job no CronJob and no Cluster owns alerts while it stands failed, and one of
 theirs only while it is its owner's newest.
