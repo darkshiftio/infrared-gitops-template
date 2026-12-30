@@ -965,7 +965,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredConformanceRunStuck:warning InfraredTemplateConformanceStale:warning"
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
-    want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning"
+    want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning InfraredModelKeyRefused:critical"
     [ -n "$tele_url" ] && want_rules="$want_rules InfraredTelemetryWritesFailing:warning"
     if [ "$(jq -r '[.spec.groups[0].rules[] | .alert + ":" + .labels.severity] | join(" ")' <<<"$vmrule_json")" = "$want_rules" ] \
       && jq -e '[.spec.groups[0].rules[] | select(.labels.infrared_platform != "true" or has("labels") and (.labels | has("infrared_product")))] | length == 0' <<<"$vmrule_json" >/dev/null \
@@ -995,9 +995,9 @@ for v in "${variants[@]}"; do
     # runs every other day: the 36 hours leave it out, and it has its own, a
     # failed last run and no pass in 60 hours. Each of the four carries
     # infrared_investigate "false": a person reads it, and no agent
-    # investigates (the owner's answer to ADR 0100's question 8). Eight rules
-    # carry it and no more: these, the copy of Grype's database's two and the
-    # object store's disks' two.
+    # investigates (the owner's answer to ADR 0100's question 8). Nine rules
+    # carry it and no more: these, the copy of Grype's database's two, the
+    # object store's disks' two and the refused model key's.
     want_stuck="max by (suite, template) (infrared_conformance_run_overdue_seconds{job=\"infrared-operator\", platform=\"$want_platform\"}) > 1800"
     want_due=$'\n'"unless on (suite) infrared_conformance_suspended{job=\"infrared-operator\", platform=\"$want_platform\"} == 1"
     want_stale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite!=\"installs\"}) > 36 * 3600$want_due"
@@ -1011,7 +1011,7 @@ for v in "${variants[@]}"; do
           and (.annotations.summary | contains("{{ `{{ $labels.template }}` }}"))
           and (.annotations.description | contains("{{ `{{ $labels.suite }}` }}")))' <<<"$conformance_rules" >/dev/null \
       && [ "$(jq -c 'map(.keep_firing_for)' <<<"$conformance_rules")" = '[null,"15m","15m","15m"]' ] \
-      && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 8' <<<"$vmrule_json" >/dev/null \
+      && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 9' <<<"$vmrule_json" >/dev/null \
       && [ -n "$stuck_after" ] && [ $((12 + 90 * 60 + stuck_after)) -le $((121 * 60)) ]; then
       ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs, and for installs a failed last run and no pass in 60 hours, never of a suspended suite; the last three hold 15 minutes without the series; each not investigated; a series no run has written alerts nothing"
     else
@@ -1045,6 +1045,36 @@ for v in "${variants[@]}"; do
       ok "$variant: the copy of Grype's database alerts stale over 36 hours at once and missing for 30 minutes, on platform $want_platform, each not investigated and labelled for Slack$([ "$grype_gcp" = true ] && echo ", its cost at Cloud NAT's price")"
     else
       bad "$variant: the copy of Grype's database's alerts are wrong: $grype_rules"
+    fi
+    # A model key Anthropic refuses (workspace TODO 1487; README "An install's
+    # own alerts"): at once, from the operator's counts of model calls and of
+    # steps. A step that succeeded since the last refusal ends it, never an
+    # answered call alone, since the operator counts the calls before the
+    # credit ran out and the refused one together. Only orgs whose key is the
+    # install's to keep: never a customer's own. No absent(), so an install
+    # whose agents have made no call alerts nothing.
+    want_key="count(
+  (
+    max by (org) (tlast_change_over_time(infrared_model_calls_total{job=\"infrared-operator\", platform=\"$want_platform\", error=~\"invalid_request_error|authentication_error|permission_error|billing_error\"}[3d]))
+    unless on (org) (
+      max by (org) (tlast_change_over_time(infrared_step_attempts_total{job=\"infrared-operator\", platform=\"$want_platform\", outcome=\"succeeded\"}[3d]))
+      >= on (org) max by (org) (tlast_change_over_time(infrared_model_calls_total{job=\"infrared-operator\", platform=\"$want_platform\", error=~\"invalid_request_error|authentication_error|permission_error|billing_error\"}[3d]))
+    )
+  )
+  and on (org) (
+    last_over_time(infrared_org_info{job=\"infrared-operator\", platform=\"$want_platform\", kind!=\"tenant\"}[15m])
+    or on (org) last_over_time(infrared_org_model_provider{job=\"infrared-operator\", platform=\"$want_platform\", provider=\"anthropic-federated\"}[15m])
+  )
+)"
+    key_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredModelKeyRefused")' <<<"$vmrule_json")"
+    if [ "$(jq -r '.expr' <<<"$key_rule")" = "$want_key" ] \
+      && jq -e '(has("for") | not) and (has("keep_firing_for") | not) and .labels.severity == "critical"
+          and .labels.infrared_investigate == "false" and .labels.infrared_slack == "true"
+          and (.annotations | keys) == ["description", "resolved", "summary"]
+          and (.annotations.summary | contains("in {{ `{{ $value }}` }} of its orgs"))' <<<"$key_rule" >/dev/null; then
+      ok "$variant: a model key Anthropic refuses alerts at once on platform $want_platform, until a step succeeds, for the install's own orgs and its federated ones, not investigated and labelled for Slack"
+    else
+      bad "$variant: the refused model key's alert is wrong: $key_rule"
     fi
     installs_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .data[\"infrared-installs.json\"]")"
     if [ "$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .metadata.namespace + \" \" + .metadata.labels.grafana_dashboard")" = "monitoring 1" ] \
@@ -5424,11 +5454,11 @@ fi
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
 # selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 38 lines that go
+# writes-failing rule alone. Text first, comments aside: the 43 lines that go
 # are the label, the thirteen rules' expressions (the two stale conformance
-# alerts' in two lines each), the seven lines of the copy of
-# Grype's database's since and cost that query the store, the certificates'
-# description, the six lines of
+# alerts' in two lines each), the five lines of InfraredModelKeyRefused's, the
+# seven lines of the copy of Grype's database's since and cost that query the
+# store, the certificates' description, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
 # expression, one of its description), and the four each of its
 # KubeContainerOOMKilled and TooManyScrapeErrors (three and one); then the
@@ -5438,7 +5468,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 38 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 43 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"

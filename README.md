@@ -2056,6 +2056,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredStoresDiskLow` | a SeaweedFS volume server's disk has less than 15% free for 10 minutes (the kubelet's `kubelet_volume_stats_available_bytes` over `kubelet_volume_stats_capacity_bytes`, by `persistentvolumeclaim`): at 10% it takes no new file. On Google Cloud alone, where the data is a claim | warning |
 | `InfraredStoresDisksUneven` | the emptiest of them has had over 25 points more of its disk free than the fullest for 12 hours: the masters' `volume.balance` does not get through | warning |
 | `InfraredCertificateNotRenewed` | a certificate is more than a day past the day cert-manager should have renewed it (`certmanager_certificate_renewal_timestamp_seconds`, the scrape `cert-manager`), by `issuer_name`, at once. Not where cert-manager is among the disabled components | warning |
+| `InfraredModelKeyRefused` | Anthropic refused a model call of one of the install's own orgs, or of one that reaches Claude through the install's federation, and no agent step of that org has succeeded since: the operator's `infrared_model_calls_total` with the error `invalid_request_error` (a key out of credit, or over a spend limit), `authentication_error`, `permission_error` or `billing_error`, against `infrared_step_attempts_total{outcome="succeeded"}`; its value is how many orgs | critical |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -2095,6 +2096,22 @@ Anchore's database in the last 24 hours,
 `infrared_security_evidence_grype_db_fallbacks_total`, and with `.Cloud`
 `gcp` their cost at Cloud NAT's $0.045 a GB), and `resolved`. The Incident
 reads `summary` and `description` alone; Slack reads the rest (see "Slack").
+
+`InfraredModelKeyRefused` (workspace TODO 1487) is for an account that runs out
+of credit, or a key someone revokes: every agent of the org stops at its first
+call, and before this only the stopped steps said so. It fires at once, on one
+refusal. The operator counts a step's calls when its attempt ends, so the calls
+answered before the credit ran out and the refused one arrive together: only a
+step that succeeded since ends the alert, never an answered call. It looks three
+days back, so a weekend with no agent running does not end it, and an install
+whose agents stay idle longer ends it with the key still refused. It leaves out
+an org that signed itself up and has a key of its own: its admins read that in
+Settings, Model provider. Three things it does not see: a key that only reached
+its rate limit or its usage tier's monthly cap (429), a federated token
+Anthropic would not give (the step fails before any call), and an org on the
+install's included runs, which the operator's series do not tell from one with
+its own key. It carries `infrared_investigate: "false"`, since no agent can
+investigate without a key, and `infrared_slack: "true"`.
 
 The chart's own `ServiceDown` and `TargetDown` fire beside these for the
 stack's components, and take the same route.
@@ -2152,8 +2169,8 @@ Alertmanager sends each of the install's own alerts labelled
 the API's platform receiver as before. Two routes follow the receiver `none`'s:
 the first to the receiver `slack`, with `continue` and a `repeat_interval` of
 24h, the second to `infrared-platform` again, since a route that matches takes
-the alert from the root's receiver even with `continue`. Only the copy of
-Grype's database's alerts carry the label today.
+the alert from the root's receiver even with `continue`. The alerts on the copy
+of Grype's database and on a refused model key carry the label.
 
 The receiver `slack` reads the webhook's URL from
 `/etc/vm/secrets/infrared-alerts-slack/url` at each message (`api_url_file`),
