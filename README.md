@@ -2104,6 +2104,15 @@ pod whose init container failed keeps its other containers in
 namespace (`builds-<org>`) go to the receiver `none`: a failed build's pod
 stays in `Init:Error`, and the Build reports the failure to the org.
 
+So is the chart's `TooManyScrapeErrors`, which fires when any read fails for 15
+minutes, whichever target it was: a cluster that takes away machines always has
+one that just left. `infrared-kubernetes` fires it by the same name for a
+target that is still there, and that failed more than half of its reads in the
+last half hour, with one alert for each job of a namespace. `TargetDown` wants
+every tenth target of a job down for ten minutes on end, so it sees neither one
+target of many nor one that keeps coming back for a moment; while it fires for
+a job, it mutes the other.
+
 The chart's `KubeJobFailed` is off as well, and `infrared-kubernetes` fires it:
 a Job no CronJob and no Cluster owns alerts while it stands failed, and one of
 theirs only while it is its owner's newest.
