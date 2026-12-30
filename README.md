@@ -1692,7 +1692,20 @@ The Infrared chart writes them into the install's Secret
 
 With the code index on, the chart always writes all five keys; without an App
 the App's three are empty, which the code index reads as no credential (public
-repositories only). Both mounts are optional, and so is the ConfigMap's: the
+repositories only).
+
+Beside the App, an install may give the code index a token of its own, and the
+mirrors to read repositories from with it: the Secret
+`code-index-git-credentials` in `code-index`, which the template never makes or
+copies, so an install makes it with its own gitops, from wherever it keeps
+secrets. Its keys `git-host`, `git-username`, `git-password` and `git-mirrors`
+are mounted with the App's at `/etc/code-index/credentials`, and nothing else
+of it, so it can never stand in for the App: an install whose repositories have
+pull mirrors in its own Gitea reads them there, and each keeps its own URL
+everywhere the code index shows one (infrared-codeindex's README, Mirrors).
+Without the Secret the mount holds the App alone, as before.
+
+Every mount is optional, and so is the ConfigMap's: the
 pod starts without them and says at `/readyz` what it lacks. A change to the
 install's Secret arrives
 within the hour (`refreshInterval`), and the code index reads its record again
