@@ -916,6 +916,14 @@ for v in "${variants[@]}"; do
     else
       bad "$variant: the metrics stack lacks Infrared's scrape or the Fleet dashboard"
     fi
+    # cert-manager's controller, which InfraredCertificateNotRenewed reads
+    # (workspace TODO 1487): the certificate's own namespace, three series.
+    if [ "$(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager") | .spec | [.namespaceSelector.matchNames[0], .selector.matchLabels["app.kubernetes.io/component"], .endpoints[0].port, .endpoints[0].honorLabels, .endpoints[0].metricRelabelConfigs[0].action, .endpoints[0].metricRelabelConfigs[0].regex] | join(" ")')" \
+        = "cert-manager controller http-metrics true keep certmanager_certificate_(renewal|expiration)_timestamp_seconds|certmanager_certificate_ready_status" ]; then
+      ok "$variant: the metrics stack reads cert-manager's renewal and expiry dates, and nothing else of it"
+    else
+      bad "$variant: cert-manager's scrape is missing or wrong: $(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager") | .spec | tojson')"
+    fi
     # Every series the stack scrapes carries cluster and platform, both the
     # install's name, as a Mac's stack writes them (localred finding T4); a
     # platform the API sets itself (infrared_telemetry_writes_total) is kept,
@@ -947,8 +955,8 @@ for v in "${variants[@]}"; do
       && [ "$(sel "$vm_app" "$vo.alertmanager.config | [.route.routes[] | .receiver + \" \" + (.matchers | join(\",\"))] + [.receivers[1].name + \" \" + (.receivers[1] | length | tostring)] | join(\";\")")" \
         = 'none alertname=~"Watchdog|InfoInhibitor";none severity=~"info|none",infrared_product="";none alertname=~"KubeContainerWaiting|KubePodNotReady",namespace=~"builds|builds-.*";none alertname="KubePersistentVolumeFillingUp",namespace=~"builds|builds-.*|infrared-builds",persistentvolumeclaim=~".+-cache";none alertname="ScrapePoolHasNoTargets",scrape_job=~"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*";none alertname="ScrapePoolHasNoTargets",scrape_job=~"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*";infrared-platform namespace=~"ir-org-.+",infrared_product="";none 1' ] \
       && [ "$(sel "$vm_app" "$vo.alertmanager.config.inhibit_rules | [.[] | (.source_matchers | join(\",\")) + \" > \" + (.target_matchers | join(\",\")) + \" = \" + ((.equal // []) | join(\",\"))] | join(\";\")")" \
-        = 'alertname="TargetDown" > alertname=~"TooManyScrapeErrors|TooManyLogs",job=~"vmagent.*" = ;alertname="KubeDeploymentReplicasMismatch" > alertname="KubePodNotReady" = namespace' ]; then
-      ok "$variant: the Alertmanager's root route takes the install's own alerts to the API's platform receiver, the operator's token mounted, one about an org's own namespace and no Product among them, and Watchdog, InfoInhibitor, info alerts about no Product, a builds namespace's waiting or unready pods, a full build cache and a pool empty by design (scrape-proof, cadvisor-spot, zone-apps) to none; TargetDown mutes vmagent's scrape errors and warn logs, and a Deployment short of replicas its namespace's unready pods"
+        = 'alertname="TargetDown" > alertname="TooManyScrapeErrors" = namespace,job;alertname="TargetDown" > alertname="TooManyLogs",job=~"vmagent.*" = ;alertname="KubeDeploymentReplicasMismatch" > alertname="KubePodNotReady" = namespace' ]; then
+      ok "$variant: the Alertmanager's root route takes the install's own alerts to the API's platform receiver, the operator's token mounted, one about an org's own namespace and no Product among them, and Watchdog, InfoInhibitor, info alerts about no Product, a builds namespace's waiting or unready pods, a full build cache and a pool empty by design (scrape-proof, cadvisor-spot, zone-apps) to none; TargetDown mutes the same job's scrape errors and vmagent's warn logs, and a Deployment short of replicas its namespace's unready pods"
     else
       bad "$variant: the Alertmanager's root route or its receiver is wrong: $(sel "$vm_app" "$vo.alertmanager | tojson")"
     fi
@@ -957,7 +965,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredConformanceRunStuck:warning InfraredTemplateConformanceStale:warning"
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
-    want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning"
+    want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning"
     [ -n "$tele_url" ] && want_rules="$want_rules InfraredTelemetryWritesFailing:warning"
     if [ "$(jq -r '[.spec.groups[0].rules[] | .alert + ":" + .labels.severity] | join(" ")' <<<"$vmrule_json")" = "$want_rules" ] \
       && jq -e '[.spec.groups[0].rules[] | select(.labels.infrared_platform != "true" or has("labels") and (.labels | has("infrared_product")))] | length == 0' <<<"$vmrule_json" >/dev/null \
@@ -3447,6 +3455,11 @@ bj_pod="$bj | .spec.template.spec"
   && [ "$(sel "$sw_prep" "$bj_pod | (.automountServiceAccountToken, .securityContext.runAsNonRoot, .containers[0].securityContext.readOnlyRootFilesystem) | tostring" | tr '\n' ' ')" = "false true true " ] \
   && ok "stores-sec: the chart's bucket hook left out, and the PostSync Job seaweedfs-buckets makes ate-snapshots and registry with the CA's certificate (not its key) and the client certificate, in SeaweedFS's image" \
   || bad "stores-sec: the buckets are not made under mutual TLS: the chart's hook renders, or the Job seaweedfs-buckets is missing or lacks the certificates"
+vm_app_nocm="$work/stores-sec-no-cm/registry/clusters/demo-pl/components/victoria-metrics-k8s-stack.yaml"
+grep -v '^ *#' "$vm_app_nocm" >"$work/vm-nocm.yaml"
+grep -q 'InfraredStoresDisksUneven' "$work/vm-nocm.yaml" && ! grep -qE 'InfraredCertificateNotRenewed|certmanager_|name: cert-manager' "$work/vm-nocm.yaml" \
+  && ok "stores-sec-no-cm: without cert-manager, the metrics stack neither reads it nor alerts on its certificates" \
+  || bad "stores-sec-no-cm: without cert-manager, the metrics stack still names it: $(grep -nE 'InfraredCertificateNotRenewed|certmanager_|name: cert-manager' "$work/vm-nocm.yaml" | head -3)"
 sw_app_nocm="$work/stores-sec-no-cm/registry/clusters/demo-pl/components/seaweedfs.yaml"
 [ "$(sel "$sw_app_nocm" "$sw_v | .global.seaweedfs.enableSecurity")" = null ] \
   && [ "$(sw_keys "$sw_app_nocm" .s3.extraEnvironmentVars)" = "$(sw_keys "$sw_app" .s3.extraEnvironmentVars)" ] \
@@ -4341,7 +4354,9 @@ done
 # --- Disabled leaves a component out, and changes nothing else ----------------------
 # Each optional component, named in Disabled on a variant that renders it: its
 # Application holds no objects, and only it, the repo's README.md and the
-# infrared Application, which carries the list, change.
+# infrared Application, which carries the list, change. What the metrics stack
+# reads of cert-manager leaves with it, and nothing else of the stack does: the
+# scrape of its controller and the alert on its certificates.
 # appprojects, argocd and infrared cannot be disabled (hack/render refuses them).
 # render_again <variant> <out> [flags]: renders a variant of the list above again.
 render_again() {
@@ -4376,11 +4391,19 @@ for v in "k3s api-priority cert-manager external-secrets infisical kpack victori
     infrared="registry/clusters/$cluster/components/infrared.yaml"
     changed="$({ diff -rq "$work/$base" "$out" || true; } | sed -E "s#^Files $work/$base/(.*) and .* differ\$#\\1#" | sort | tr '\n' ' ' | sed 's/ $//')"
     want="$(printf '%s\n' README.md "$app" "$infrared" | sort | tr '\n' ' ' | sed 's/ $//')"
-    if holds_objects "$work/$base/$app" && ! holds_objects "$out/$app" && [ "$changed" = "$want" ] \
+    rest="nothing else changes"; alone=true
+    if [ "$name" = cert-manager ]; then
+      stack="registry/clusters/$cluster/components/victoria-metrics-k8s-stack.yaml"
+      want="$(words "$want $stack")"; rest="its scrape and its alert leave the metrics stack, $rest"
+      [ "$(yq -o json 'del(.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager"))
+        | del(.spec.source.helm.valuesObject.extraObjects[].spec.groups[].rules[] | select(.alert == "InfraredCertificateNotRenewed"))' "$work/$base/$stack")" \
+        = "$(yq -o json . "$out/$stack")" ] || alone=false
+    fi
+    if holds_objects "$work/$base/$app" && ! holds_objects "$out/$app" && [ "$changed" = "$want" ] && [ "$alone" = true ] \
         && [ "$(yq -o json -I0 '.spec.sources[0].helm.valuesObject.components.disabled' "$out/$infrared")" = "[\"$name\"]" ]; then
-      ok "disabled $name: its Application is left out, the infrared Application carries it, nothing else changes"
+      ok "disabled $name: its Application is left out, the infrared Application carries it, $rest"
     else
-      bad "disabled $name: changed '$changed'; want $want, an empty $app and components.disabled [\"$name\"]"
+      bad "disabled $name: changed '$changed'; want $want, an empty $app, components.disabled [\"$name\"] and, of the metrics stack, what reads it alone ($alone)"
     fi
   done
 done
@@ -5401,20 +5424,21 @@ fi
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
 # selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 32 lines that go
-# are the label, the twelve rules' expressions (the two stale conformance
+# writes-failing rule alone. Text first, comments aside: the 38 lines that go
+# are the label, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the seven lines of the copy of
-# Grype's database's since and cost that query the store, the six lines of
+# Grype's database's since and cost that query the store, the certificates'
+# description, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
-# expression, one of its description), and the four of its
-# KubeContainerOOMKilled (three and one); then the values as JSON with those
-# taken out or put back, equal.
+# expression, one of its description), and the four each of its
+# KubeContainerOOMKilled and TooManyScrapeErrors (three and one); then the
+# values as JSON with those taken out or put back, equal.
 "$work/render" -out "$work/plane-on" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/telemetry-metrics.json" >/dev/null
 "$work/render" -out "$work/plane-off" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/stores.json" >/dev/null
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 32 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 38 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
@@ -5602,6 +5626,23 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
     else
       bad "gcs-gke: KubeContainerOOMKilled is missing or wrong: $(oom_rule "$work/vmks-gke.yaml") / $(oom_rule "$work/vmks.yaml")"
     fi
+    # The chart's TooManyScrapeErrors is off everywhere, and the VMRule
+    # infrared-kubernetes fires it for a target that is still there, was there
+    # a quarter of an hour ago and failed most of its reads (workspace TODO
+    # 1487): one alert for each job of a namespace, on this install's series.
+    scrape_off() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
+      | yq -r '.rules.common.rules.TooManyScrapeErrors.enabled // .rules.rules.TooManyScrapeErrors.enabled'; }
+    scrape_rule() { yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-kubernetes") | .spec.groups[0].rules[] | select(.alert == "TooManyScrapeErrors")' "$1"; }
+    scrape_right() { jq -e --arg p "$2" '("up{platform=\"" + $p + "\"}") as $up
+      | (.expr | gsub("\\s+"; " ")) == "count by (namespace, job) ( avg_over_time(" + $up + "[30m]) < 0.5 and " + $up + " and " + $up + " offset 15m )"
+      and (has("for") | not) and .labels == {"severity": "warning"}
+      and (.annotations.summary | contains("{{ $labels.job }}")) and (.annotations.description | contains("{{ . | label \"instance\" }}"))' <<<"$(scrape_rule "$1")" >/dev/null; }
+    if [ "$(scrape_off "$work/vmks-gke.yaml")" = false ] && [ "$(scrape_off "$work/vmks.yaml")" = false ] \
+      && scrape_right "$work/vmks-gke.yaml" "$(oom_platform "$work/vmks-gke-values.yaml")" && scrape_right "$work/vmks.yaml" "$(oom_platform "$work/vmks-values.yaml")"; then
+      ok "gcs-gke: the chart's TooManyScrapeErrors is off; infrared-kubernetes fires it for a target still there that failed most of its reads, on GKE and elsewhere"
+    else
+      bad "gcs-gke: TooManyScrapeErrors is not replaced: $(scrape_off "$work/vmks-gke.yaml") / $(scrape_rule "$work/vmks-gke.yaml")"
+    fi
     # Four of the chart's rules wait longer than upstream before firing; the
     # sync job puts spec.for over upstream's for.
     rule_for() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
@@ -5657,7 +5698,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         = "infrared-platform http://infrared-api.infrared.svc:8080/v1/webhooks/alertmanager/_platform /etc/vm/secrets/infrared-alert-webhook/token 2" ] \
       && [ "$(yq -o json -I0 '[.route.routes[] | .receiver + " " + (.matchers | join(","))]' <<<"$am_cfg")" \
         = '["none alertname=~\"Watchdog|InfoInhibitor\"","none severity=~\"info|none\",infrared_product=\"\"","none alertname=~\"KubeContainerWaiting|KubePodNotReady\",namespace=~\"builds|builds-.*\"","none alertname=\"KubePersistentVolumeFillingUp\",namespace=~\"builds|builds-.*|infrared-builds\",persistentvolumeclaim=~\".+-cache\"","none alertname=\"ScrapePoolHasNoTargets\",scrape_job=~\"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*\"","none alertname=\"ScrapePoolHasNoTargets\",scrape_job=~\"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*\"","infrared-platform namespace=~\"ir-org-.+\",infrared_product=\"\""]' ] \
-      && [ "$(yq -r '.inhibit_rules | length' <<<"$am_cfg")" = 2 ] \
+      && [ "$(yq -r '.inhibit_rules | length' <<<"$am_cfg")" = 3 ] \
       && [ "$(yq -o json -I0 '.receivers[1]' <<<"$am_cfg")" = '{"name":"none"}' ] \
       && [ "$(yq -N -r 'select(.kind == "VMAlertmanager") | (.spec.secrets | join(",")) + " " + .spec.configSecret' "$work/vmks-plane.yaml")" = "infrared-alert-webhook vmalertmanager-victoria-metrics-k8s-stack" ] \
       && ok "telemetry-metrics: the monitoring chart writes the root route into Alertmanager's config Secret, and mounts the operator's token" \
@@ -5666,9 +5707,9 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         | jq -r '[.maxLabelsPerTimeseries, .["storage.maxHourlySeries"], .["storage.maxDailySeries"], ((.["vmalert.proxyURL"] | length) > 0 | tostring)] | join(" ")')" = "40 2000000 5000000 true" ] \
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
-    # Seven summaries name a label (a reconcile's controller, the four
+    # Eight summaries name a label (a reconcile's controller, the four
     # conformance alerts' template, the writes' URL, the object store's disk
-    # that is low) and six descriptions
+    # that is low, a late certificate's issuer) and six descriptions
     # (the reconcile's controller, the four conformance alerts' suite, the copy
     # of Grype's database's repository), each as vmalert reads it, the escape
     # gone. Only the copy's
@@ -5679,7 +5720,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "7 6 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "8 6 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \

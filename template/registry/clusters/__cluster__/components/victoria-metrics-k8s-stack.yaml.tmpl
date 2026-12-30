@@ -1,5 +1,6 @@
 [[- $on := true ]][[ range .Disabled ]][[ if eq . "victoria-metrics-k8s-stack" ]][[ $on = false ]][[ end ]][[ end ]]
 [[- $platform := default .ClusterName .Telemetry.Platform ]]
+[[- $certManager := true ]][[ range .Disabled ]][[ if eq . "cert-manager" ]][[ $certManager = false ]][[ end ]][[ end ]]
 [[- if $on -]]
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -490,10 +491,10 @@ spec:
                     - namespace=~"ir-org-.+"
                     - infrared_product=""
             # One cause, one Incident (workspace TODO 1045). A target vmagent
-            # cannot scrape fires TargetDown, and with it vmagent's own
-            # TooManyScrapeErrors and TooManyLogs (each failed scrape is a
-            # warn line): three Incidents for one target on saas on
-            # 2026-12-10. A Deployment short of replicas fires
+            # cannot scrape fires TargetDown, and with it TooManyScrapeErrors
+            # for the same job and vmagent's own TooManyLogs (each failed
+            # scrape is a warn line): three Incidents for one target on saas
+            # on 2026-12-10. A Deployment short of replicas fires
             # KubeDeploymentReplicasMismatch, and its pod KubePodNotReady: two
             # for one stuck pod. While the first of each fires, the others
             # are muted; they notify again if it clears and they have not.
@@ -504,7 +505,12 @@ spec:
               - source_matchers:
                   - alertname="TargetDown"
                 target_matchers:
-                  - alertname=~"TooManyScrapeErrors|TooManyLogs"
+                  - alertname="TooManyScrapeErrors"
+                equal: [namespace, job]
+              - source_matchers:
+                  - alertname="TargetDown"
+                target_matchers:
+                  - alertname="TooManyLogs"
                   - job=~"vmagent.*"
               - source_matchers:
                   - alertname="KubeDeploymentReplicasMismatch"
@@ -980,6 +986,16 @@ spec:
             # (install-bnxjq, 2026-12-16). Off here; the VMRule
             # infrared-kubernetes below fires it for a pod still going.
             KubeContainerWaiting:
+              enabled: false
+            # The chart's TooManyScrapeErrors fires when any read fails for 15
+            # minutes, whichever target it was. A cluster that takes away the
+            # machines it no longer needs always has one that just left, which
+            # vmagent fails to read until it is off the list: on one install
+            # 94 machines failed a read in a day and 89 of them had left, and
+            # the rule opened 13 Incidents in two weeks, none of them a fault
+            # (workspace TODO 1487). Off here; the VMRule infrared-kubernetes
+            # below fires it for a target that is still there.
+            TooManyScrapeErrors:
               enabled: false
             # Rules that fired and resolved within minutes, many times over:
             # on saas, in the two weeks to 2026-11-24, NodeSystemSaturation
@@ -1560,6 +1576,32 @@ spec:
                   # operator or the API has a label that clashes with a
                   # target's (job, instance, namespace, service, pod).
                   honorLabels: true
+[[- if $certManager ]]
+          # The day cert-manager should renew each certificate (workspace TODO
+          # 1487), which InfraredCertificateNotRenewed reads below, the day it
+          # runs out, and whether it is ready. Nothing else of it is kept.
+          - apiVersion: operator.victoriametrics.com/v1beta1
+            kind: VMServiceScrape
+            metadata:
+              name: cert-manager
+              namespace: monitoring
+            spec:
+              namespaceSelector:
+                matchNames: [cert-manager]
+              selector:
+                matchLabels:
+                  app.kubernetes.io/name: cert-manager
+                  app.kubernetes.io/component: controller
+              endpoints:
+                - port: http-metrics
+                  interval: 60s
+                  # The certificate's own namespace, not cert-manager's.
+                  honorLabels: true
+                  metricRelabelConfigs:
+                    - action: keep
+                      sourceLabels: [__name__]
+                      regex: certmanager_certificate_(renewal|expiration)_timestamp_seconds|certmanager_certificate_ready_status
+[[- end ]]
           # The install's own alerts (infrared-docs-internal ADR 0069 T9): the
           # API's and the operator's metrics targets down for 10 minutes (3
           # until 2026-11-24: on saas they opened 8 Incidents in two weeks, a
@@ -1569,7 +1611,8 @@ spec:
           # down, a conformance run more than 30 minutes past its time limit or a
           # template no conformance run has passed in 36 hours, the copy of
           # Grype's database more than 36 hours old or, while it is on, none, a
-          # SeaweedFS server short of disk or much fuller than another[[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
+          # SeaweedFS server short of disk or much fuller than another[[ if $certManager ]], a
+          # certificate a day past its renewal[[ end ]][[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
           # VMSingle's own) refused for 15 minutes[[ end ]]. The operator writes the
           # conformance series only once a run has (workspace TODO 832: a run stood
           # in its deletion for a day before anyone saw), so an install with no
@@ -1801,6 +1844,27 @@ spec:
                       annotations:
                         summary: "One of the object store's disks has had {{ `{{ $value | humanizePercentage }}` }} more of its room free than another for 12 hours."
                         description: "The masters' schedule evens them out every 17 minutes and stops at a volume it cannot move: the leader's log names it (volume.balance). The fullest disk stops every push long before the others are full."
+[[- if $certManager ]]
+                    # cert-manager renews a certificate with a third of its
+                    # life left, and tries again ever later when that fails.
+                    # The old one still serves, so nothing shows it until the
+                    # day it runs out, and then everything behind it is down.
+                    # One alert for each issuer, since what stops one of its
+                    # renewals (a token, its rate limit) stops the others. A
+                    # certificate that was never issued has no such day: what
+                    # asked for it waits, and says so.
+                    - alert: InfraredCertificateNotRenewed
+                      expr: count by (issuer_name) (max by (issuer_name, namespace, name) (certmanager_certificate_renewal_timestamp_seconds{platform="[[ $platform ]]"} > 0) < time() - 86400)
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "{{ `{{ $value }}` }} certificate(s) of the issuer {{ `{{ $labels.issuer_name }}` }} are more than a day past their renewal."
+                        description: >-
+                          The next to run out:{{ `{{ range query (printf "sort(bottomk(5, max by (namespace, name) (certmanager_certificate_expiration_timestamp_seconds{platform=\"[[ $platform ]]\", issuer_name=\"%s\"} - time()) and on (namespace, name) (certmanager_certificate_renewal_timestamp_seconds{platform=\"[[ $platform ]]\"} > 0) < time() - 86400))" $labels.issuer_name) }} {{ . | label "namespace" }}/{{ . | label "name" }} in {{ . | value | humanizeDuration }}{{ end }}` }}.
+                          Until then the old one serves. The Certificate's newest CertificateRequest, and its Order where
+                          the issuer is ACME, say why the renewal fails.
+[[- end ]]
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown
                       expr: max(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})
@@ -1962,6 +2026,34 @@ spec:
                           Climbing until it is killed: something in it grows, and a higher limit only puts off the next
                           kill. The alert ends by itself when the pod is replaced, or when a day holds fewer than three.
                           If it comes back after a fix, the fix was not of the cause.
+                    # TooManyScrapeErrors, in place of the chart's
+                    # (defaultRules, above): a target that is there now, was
+                    # there a quarter of an hour ago, and failed more than half
+                    # of its reads in the last half hour. A machine that left is
+                    # no target any more, so it never counts. The chart's
+                    # TargetDown wants every tenth target of a job down for ten
+                    # minutes on end: it sees neither one target of many nor one
+                    # that keeps coming back for a moment. Replayed over four
+                    # weeks of a busy install it fires once, for an operator's
+                    # pod that failed its reads for half an hour before it was
+                    # replaced. On this install's own targets: another's stack
+                    # can write to the same store.
+                    - alert: TooManyScrapeErrors
+                      expr: |-
+                        count by (namespace, job) (
+                          avg_over_time(up{platform="[[ $platform ]]"}[30m]) < 0.5
+                          and up{platform="[[ $platform ]]"}
+                          and up{platform="[[ $platform ]]"} offset 15m
+                        )
+                      labels:
+                        severity: warning
+                      annotations:
+                        summary: "The metrics of {{ `{{ $labels.job }}` }} have holes: {{ `{{ $value }}` }} of its targets failed most reads for half an hour."
+                        description: >-
+                          Failing:{{ `{{ range query (printf "bottomk(5, avg_over_time(up{platform=\"[[ $platform ]]\", namespace=\"%s\", job=\"%s\"}[30m]) < 0.5)" $labels.namespace $labels.job) }} {{ . | label "instance" }}{{ end }}` }}.
+                          Each is still in the cluster, so look at the target and not at vmagent: whether its process
+                          runs, answers on its port, and answers in time. Until it does, an alert on its metrics can stay
+                          silent. A machine or a pod that left the cluster is not counted.
           # The Fleet dashboard (infrared-docs-internal ADR 0044, P10): every
           # platform's numbers side by side, hosted's own and each Mac's stack
           # that pushes to this store through infrared-api's write path, by the

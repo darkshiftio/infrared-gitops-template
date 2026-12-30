@@ -2055,6 +2055,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredGrypeCopyMissing` | the copy is on (the operator's `infrared_security_evidence_grype_copy_enabled` is 1) but the operator has read no copy since it started (no `infrared_security_evidence_grype_db_built_timestamp_seconds`), for 30 minutes | warning |
 | `InfraredStoresDiskLow` | a SeaweedFS volume server's disk has less than 15% free for 10 minutes (the kubelet's `kubelet_volume_stats_available_bytes` over `kubelet_volume_stats_capacity_bytes`, by `persistentvolumeclaim`): at 10% it takes no new file. On Google Cloud alone, where the data is a claim | warning |
 | `InfraredStoresDisksUneven` | the emptiest of them has had over 25 points more of its disk free than the fullest for 12 hours: the masters' `volume.balance` does not get through | warning |
+| `InfraredCertificateNotRenewed` | a certificate is more than a day past the day cert-manager should have renewed it (`certmanager_certificate_renewal_timestamp_seconds`, the scrape `cert-manager`), by `issuer_name`, at once. Not where cert-manager is among the disabled components | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -2066,6 +2067,12 @@ stuck. Each Incident's title is the alert's `summary`, and its `description`
 names the suite. Each carries `infrared_investigate: "false"`: its Incident goes
 to a person, and Infrared starts no investigation of it (the owner's answer to
 ADR 0100's question 8, as for failed template runs).
+
+`InfraredCertificateNotRenewed` (workspace TODO 1487) is the one warning before a
+certificate runs out: a renewal that fails breaks nothing until then, with a
+third of the certificate's life to go. A certificate that was never issued, such
+as a custom hostname's whose DNS does not point here yet, has no renewal date
+and alerts nothing.
 
 The two on the object store's disks (workspace TODO 1055) carry it too: what to
 do is known, and the `description` says it. They read the kubelet's series of
@@ -2103,6 +2110,15 @@ pod whose init container failed keeps its other containers in
 `KubeContainerWaiting` and `KubePodNotReady` on a pod in an org's builds
 namespace (`builds-<org>`) go to the receiver `none`: a failed build's pod
 stays in `Init:Error`, and the Build reports the failure to the org.
+
+So is the chart's `TooManyScrapeErrors`, which fires when any read fails for 15
+minutes, whichever target it was: a cluster that takes away machines always has
+one that just left. `infrared-kubernetes` fires it by the same name for a
+target that is still there, and that failed more than half of its reads in the
+last half hour, with one alert for each job of a namespace. `TargetDown` wants
+every tenth target of a job down for ten minutes on end, so it sees neither one
+target of many nor one that keeps coming back for a moment; while it fires for
+a job, it mutes the other.
 
 The chart's `KubeJobFailed` is off as well, and `infrared-kubernetes` fires it:
 a Job no CronJob and no Cluster owns alerts while it stands failed, and one of
