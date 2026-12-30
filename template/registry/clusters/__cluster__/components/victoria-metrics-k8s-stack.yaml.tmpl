@@ -1879,6 +1879,44 @@ spec:
                           Until then the old one serves. The Certificate's newest CertificateRequest, and its Order where
                           the issuer is ACME, say why the renewal fails.
 [[- end ]]
+                    # A model key that is empty, or that Anthropic no longer takes
+                    # (workspace TODO 1487; README "An install's own alerts"). The
+                    # operator stops a step at its first refused call, so each agent
+                    # of the org stops, and until this only the stopped steps said so.
+                    # The operator counts a step's calls when its attempt ends, so one
+                    # count can hold the calls answered before the credit ran out and
+                    # the one refused after them: only a step that succeeded since ends
+                    # the alert. Three days carry it over a weekend in which no agent
+                    # runs, and 15 minutes over a restart of the operator, which drops
+                    # its series. It counts the orgs whose key is this install's to
+                    # keep: its own, and each that reaches Claude through the install's
+                    # federation. An org that signed itself up, with a key of its own,
+                    # is told in its Settings and is not counted. No agent can
+                    # investigate without a key, so none starts.
+                    - alert: InfraredModelKeyRefused
+                      expr: |-
+                        count(
+                          (
+                            max by (org) (tlast_change_over_time(infrared_model_calls_total{job="infrared-operator", platform="[[ $platform ]]", error=~"invalid_request_error|authentication_error|permission_error|billing_error"}[3d]))
+                            unless on (org) (
+                              max by (org) (tlast_change_over_time(infrared_step_attempts_total{job="infrared-operator", platform="[[ $platform ]]", outcome="succeeded"}[3d]))
+                              >= on (org) max by (org) (tlast_change_over_time(infrared_model_calls_total{job="infrared-operator", platform="[[ $platform ]]", error=~"invalid_request_error|authentication_error|permission_error|billing_error"}[3d]))
+                            )
+                          )
+                          and on (org) (
+                            last_over_time(infrared_org_info{job="infrared-operator", platform="[[ $platform ]]", kind!="tenant"}[15m])
+                            or on (org) last_over_time(infrared_org_model_provider{job="infrared-operator", platform="[[ $platform ]]", provider="anthropic-federated"}[15m])
+                          )
+                        )
+                      labels:
+                        severity: critical
+                        infrared_platform: "true"
+                        infrared_investigate: "false"
+                        infrared_slack: "true"
+                      annotations:
+                        summary: "Anthropic refuses the model key of this install's agents, in {{ `{{ $value }}` }} of its orgs: it is out of credit, or no longer valid. Every agent there stops."
+                        description: "The newest stopped step says which of the two. Out of credit: a person adds credit, in the Claude Console, to the account that pays for the key; one account can pay for the keys of several orgs and installs. No longer valid: an org admin sets another in Settings, Model provider. Check now there tells at once whether the key works; then try each stopped step again. The alert ends when a step succeeds."
+                        resolved: "No refused model key any more: an agent's step has succeeded since, or none has run for three days."
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown
                       expr: max(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})
