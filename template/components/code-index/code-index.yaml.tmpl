@@ -22,11 +22,16 @@
 # the Secret code-index-credentials holds the credential it reads internal
 # repositories with, a GitHub App, or nothing, and then it reads public
 # repositories only. External Secrets copies both from the install's
-# infrared-platform-tokens (settings.yaml). Both mounts are optional, so the pod
-# starts without them and says, at /readyz, what it lacks. The ConfigMap
-# code-index-sources, which the operator renders from the install's
-# KnowledgeSources, adds sources to the record: absent until the first source,
-# so its mount is optional too.
+# infrared-platform-tokens (settings.yaml). Beside the App, the install may make
+# a Secret of its own, code-index-git-credentials, which this repo never makes
+# or copies: a token for one host (git-host, git-username, git-password) and
+# the mirrors on that host it fetches repositories from (git-mirrors; the code
+# index's README, Mirrors). Its four keys are mounted with the App's, and
+# nothing else of it, so it can never stand in for the App. Every mount is
+# optional, so the pod starts without them and says, at /readyz, what it lacks.
+# The ConfigMap code-index-sources, which the operator renders from the
+# install's KnowledgeSources, adds sources to the record: absent until the first
+# source, so its mount is optional too.
 #
 # One replica, replaced and never rolled (strategy Recreate): a second pod would
 # build a second cache for nothing.
@@ -197,11 +202,27 @@ spec:
             secretName: code-index-settings
             optional: true
             defaultMode: 0400
+        # The App, from the install's tokens, and the install's own token and
+        # mirrors, if it has them, in one directory.
         - name: credentials
-          secret:
-            secretName: code-index-credentials
-            optional: true
+          projected:
             defaultMode: 0400
+            sources:
+              - secret:
+                  name: code-index-credentials
+                  optional: true
+              - secret:
+                  name: code-index-git-credentials
+                  optional: true
+                  items:
+                    - key: git-host
+                      path: git-host
+                    - key: git-username
+                      path: git-username
+                    - key: git-password
+                      path: git-password
+                    - key: git-mirrors
+                      path: git-mirrors
         # The install's knowledge sources, which the operator renders from its
         # KnowledgeSources: absent until the first source, so the mount is
         # optional and the pod starts without it.
