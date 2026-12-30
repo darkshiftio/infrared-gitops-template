@@ -997,6 +997,20 @@ spec:
             # below fires it for a target that is still there.
             TooManyScrapeErrors:
               enabled: false
+            # The chart's AlertmanagerFailedToSendAlerts and
+            # AlertmanagerClusterFailedToSendAlerts both fire when one message
+            # in a hundred fails, and an install has one Alertmanager, so one
+            # failure is two alerts, one of them critical. They also count a
+            # message that a reload of Alertmanager's settings cut off, which
+            # it sends again: on one install a new template version moved the
+            # routes while ten messages were under way, and both fired for the
+            # one of them that was cut off (workspace TODO 1487). Off here; the
+            # VMRule infrared-kubernetes below fires the first, once, for a
+            # message that did not arrive.
+            AlertmanagerFailedToSendAlerts:
+              enabled: false
+            AlertmanagerClusterFailedToSendAlerts:
+              enabled: false
             # Rules that fired and resolved within minutes, many times over:
             # on saas, in the two weeks to 2026-11-24, NodeSystemSaturation
             # opened 18 Incidents (median 5 minutes open), TooManyRemoteWriteErrors
@@ -1611,6 +1625,7 @@ spec:
           # down, a conformance run more than 30 minutes past its time limit or a
           # template no conformance run has passed in 36 hours, the copy of
           # Grype's database more than 36 hours old or, while it is on, none, a
+          # model key Anthropic refuses, an audit of the night that failed, a
           # SeaweedFS server short of disk or much fuller than another[[ if $certManager ]], a
           # certificate a day past its renewal[[ end ]][[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
           # VMSingle's own) refused for 15 minutes[[ end ]]. The operator writes the
@@ -1903,6 +1918,29 @@ spec:
                         summary: "Anthropic refuses the model key of this install's agents, in {{ `{{ $value }}` }} of its orgs: it is out of credit, or no longer valid. Every agent there stops."
                         description: "The newest stopped step says which of the two. Out of credit: a person adds credit, in the Claude Console, to the account that pays for the key; one account can pay for the keys of several orgs and installs. No longer valid: an org admin sets another in Settings, Model provider. Check now there tells at once whether the key works; then try each stopped step again. The alert ends when a step succeeds."
                         resolved: "No refused model key any more: an agent's step has succeeded since, or none has run for three days."
+                    # A step of the night's audits that failed (workspace TODO 1487;
+                    # README "An install's own alerts"). Its run goes on past the step
+                    # and reads Succeeded, so until this nobody was told that an audit
+                    # had not looked, and the reliability audit is the one that follows
+                    # these alerts. One alert for an org, however many failed. 25 hours
+                    # carry it to the next night, whose failure is the same alert. The
+                    # audits that a refused model key stopped are InfraredModelKeyRefused's,
+                    # and an org that signed itself up sees its own runs.
+                    - alert: InfraredDailyAuditFailed
+                      expr: |-
+                        sum by (org) (increase(infrared_step_attempts_total{job="infrared-operator", platform="[[ $platform ]]", workflow="daily-audit", outcome=~"failed|dead_lettered"}[25h])) > 0
+                        unless on (org) sum by (org) (increase(infrared_model_calls_total{job="infrared-operator", platform="[[ $platform ]]", workflow="daily-audit", error=~"invalid_request_error|authentication_error|permission_error|billing_error"}[25h])) > 0
+                        and on (org) last_over_time(infrared_org_info{job="infrared-operator", platform="[[ $platform ]]", kind!="tenant"}[15m])
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "{{ `{{ $value }}` }} step(s) of the daily audits of the org {{ `{{ $labels.org }}` }} failed in the last day, in runs that read Succeeded."
+                        description: >-
+                          By role:{{ `{{ range query (printf "sort_by_label(sum by (role) (increase(infrared_step_attempts_total{job=\"infrared-operator\", platform=\"[[ $platform ]]\", org=\"%s\", workflow=\"daily-audit\", outcome=~\"failed|dead_lettered\"}[25h])) > 0, \"role\")" $labels.org) }} {{ . | label "role" }} {{ . | value }}{{ end }}` }}.
+                          What those audits found, or would have, reached nobody. A daily-audit run goes on past a step
+                          that fails: the run's message names the step, and the step says why. The alert ends 25 hours
+                          after the last failure, once a night has passed without one.
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown
                       expr: max(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})
@@ -2092,6 +2130,32 @@ spec:
                           Each is still in the cluster, so look at the target and not at vmagent: whether its process
                           runs, answers on its port, and answers in time. Until it does, an alert on its metrics can stay
                           silent. A machine or a pod that left the cluster is not counted.
+                    # AlertmanagerFailedToSendAlerts, in place of the chart's
+                    # two (defaultRules, above): one alert for each kind of
+                    # receiver. The reason contextCanceled is a message that a
+                    # reload of the settings, or Alertmanager's own end, cut
+                    # off with nothing else wrong: it is sent again, so nobody
+                    # missed anything. One that had failed before it was cut
+                    # off keeps the reason of that failure, and counts. On this
+                    # install's own Alertmanager: another's stack can write to
+                    # the same store.
+                    - alert: AlertmanagerFailedToSendAlerts
+                      expr: |-
+                        sum by (namespace, integration) (rate(alertmanager_notifications_failed_total{job=~"vmalertmanager-.*", reason!="contextCanceled", platform="[[ $platform ]]"}[15m]))
+                          / sum by (namespace, integration) (rate(alertmanager_notifications_total{job=~"vmalertmanager-.*", platform="[[ $platform ]]"}[15m]))
+                          > 0.01
+                      for: 5m
+                      labels:
+                        severity: warning
+                      annotations:
+                        summary: "Alerts do not arrive: {{ `{{ $value | humanizePercentage }}` }} of Alertmanager's messages by {{ `{{ $labels.integration }}` }} failed."
+                        description: >-
+                          Why, in the last quarter of an hour:{{ `{{ range query (printf "sum by (reason) (increase(alertmanager_notifications_failed_total{job=~\"vmalertmanager-.*\", reason!=\"contextCanceled\", platform=\"[[ $platform ]]\", integration=\"%s\"}[15m])) > 0" $labels.integration) }} {{ . | label "reason" }}{{ end }}` }}.
+                          clientError: the receiver refused the message, so look at its address and its credential.
+                          serverError, contextDeadlineExceeded or other: it did not answer, or answered an error, for as
+                          long as Alertmanager tried. A webhook's receiver is Infrared's own API: look at its log for
+                          /v1/webhooks/alertmanager. Alertmanager tries again every few minutes, and until one arrives
+                          what it holds is on its own page alone.
           # The Fleet dashboard (infrared-docs-internal ADR 0044, P10): every
           # platform's numbers side by side, hosted's own and each Mac's stack
           # that pushes to this store through infrared-api's write path, by the

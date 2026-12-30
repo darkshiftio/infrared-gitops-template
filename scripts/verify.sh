@@ -966,6 +966,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
     want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning InfraredModelKeyRefused:critical"
+    want_rules="$want_rules InfraredDailyAuditFailed:warning"
     [ -n "$tele_url" ] && want_rules="$want_rules InfraredTelemetryWritesFailing:warning"
     if [ "$(jq -r '[.spec.groups[0].rules[] | .alert + ":" + .labels.severity] | join(" ")' <<<"$vmrule_json")" = "$want_rules" ] \
       && jq -e '[.spec.groups[0].rules[] | select(.labels.infrared_platform != "true" or has("labels") and (.labels | has("infrared_product")))] | length == 0' <<<"$vmrule_json" >/dev/null \
@@ -1075,6 +1076,26 @@ for v in "${variants[@]}"; do
       ok "$variant: a model key Anthropic refuses alerts at once on platform $want_platform, until a step succeeds, for the install's own orgs and its federated ones, not investigated and labelled for Slack"
     else
       bad "$variant: the refused model key's alert is wrong: $key_rule"
+    fi
+    # A step of the night's audits that failed (workspace TODO 1487; README "An
+    # install's own alerts"), whose run reads Succeeded: one alert for an org, on
+    # the operator's count of attempts, 25 hours long, so that the next night's
+    # failure is the same alert. Not the audits a refused model key stopped, not
+    # an org that signed itself up, and no absent(), so an install with no
+    # audits alerts nothing.
+    audit_errors='error=~"invalid_request_error|authentication_error|permission_error|billing_error"'
+    want_audit="sum by (org) (increase(infrared_step_attempts_total{job=\"infrared-operator\", platform=\"$want_platform\", workflow=\"daily-audit\", outcome=~\"failed|dead_lettered\"}[25h])) > 0
+unless on (org) sum by (org) (increase(infrared_model_calls_total{job=\"infrared-operator\", platform=\"$want_platform\", workflow=\"daily-audit\", $audit_errors}[25h])) > 0
+and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platform=\"$want_platform\", kind!=\"tenant\"}[15m])"
+    audit_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredDailyAuditFailed")' <<<"$vmrule_json")"
+    if [ "$(jq -r '.expr' <<<"$audit_rule")" = "$want_audit" ] \
+      && jq -e --arg p "$want_platform" '(has("for") | not) and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true"}
+          and (.annotations | keys) == ["description", "summary"]
+          and (.annotations.summary | contains("of the org {{ `{{ $labels.org }}` }} failed"))
+          and (.annotations.description | contains("platform=\\\"" + $p + "\\\"") and contains("{{ . | label \"role\" }}"))' <<<"$audit_rule" >/dev/null; then
+      ok "$variant: a step of the night's audits that failed alerts on platform $want_platform, one alert for an org until 25 hours later, not for a refused model key nor for an org that signed itself up"
+    else
+      bad "$variant: the failed audits' alert is wrong: $audit_rule"
     fi
     installs_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .data[\"infrared-installs.json\"]")"
     if [ "$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .metadata.namespace + \" \" + .metadata.labels.grafana_dashboard")" = "monitoring 1" ] \
@@ -5454,21 +5475,23 @@ fi
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
 # selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 43 lines that go
+# writes-failing rule alone. Text first, comments aside: the 50 lines that go
 # are the label, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the five lines of InfraredModelKeyRefused's, the
-# seven lines of the copy of Grype's database's since and cost that query the
-# store, the certificates' description, the six lines of
+# four of InfraredDailyAuditFailed's (three and one), the seven lines of the
+# copy of Grype's database's since and cost that query the store, the
+# certificates' description, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
-# expression, one of its description), and the four each of its
-# KubeContainerOOMKilled and TooManyScrapeErrors (three and one); then the
-# values as JSON with those taken out or put back, equal.
+# expression, one of its description), the four each of its
+# KubeContainerOOMKilled and TooManyScrapeErrors (three and one), and the
+# three of its AlertmanagerFailedToSendAlerts (two and one); then the values
+# as JSON with those taken out or put back, equal.
 "$work/render" -out "$work/plane-on" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/telemetry-metrics.json" >/dev/null
 "$work/render" -out "$work/plane-off" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/stores.json" >/dev/null
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 43 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 50 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
@@ -5673,6 +5696,22 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
     else
       bad "gcs-gke: TooManyScrapeErrors is not replaced: $(scrape_off "$work/vmks-gke.yaml") / $(scrape_rule "$work/vmks-gke.yaml")"
     fi
+    # The chart's two alerts on Alertmanager's own messages are off everywhere,
+    # and infrared-kubernetes fires one for each kind of receiver, which leaves
+    # out a message cut off by a reload of the settings (workspace TODO 1487).
+    delivery_off() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
+      | yq -r '(.rules.rules // .rules.common.rules) as $r | [$r.AlertmanagerFailedToSendAlerts.enabled, $r.AlertmanagerClusterFailedToSendAlerts.enabled] | map(tostring) | join(" ")'; }
+    delivery_rule() { yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-kubernetes") | .spec.groups[0].rules[] | select(.alert == "AlertmanagerFailedToSendAlerts")' "$1"; }
+    delivery_right() { jq -e --arg p "$2" '(.expr | gsub("\\s+"; " ")) == "sum by (namespace, integration) (rate(alertmanager_notifications_failed_total{job=~\"vmalertmanager-.*\", reason!=\"contextCanceled\", platform=\"" + $p
+        + "\"}[15m])) / sum by (namespace, integration) (rate(alertmanager_notifications_total{job=~\"vmalertmanager-.*\", platform=\"" + $p + "\"}[15m])) > 0.01"
+      and .for == "5m" and .labels == {"severity": "warning"} and (.annotations.summary | contains("{{ $labels.integration }}"))
+      and (.annotations.description | contains("sum by (reason)") and contains("platform=\\\"" + $p + "\\\"") and contains("{{ . | label \"reason\" }}"))' <<<"$(delivery_rule "$1")" >/dev/null; }
+    if [ "$(delivery_off "$work/vmks-gke.yaml")" = "false false" ] && [ "$(delivery_off "$work/vmks.yaml")" = "false false" ] \
+      && delivery_right "$work/vmks-gke.yaml" "$(oom_platform "$work/vmks-gke-values.yaml")" && delivery_right "$work/vmks.yaml" "$(oom_platform "$work/vmks-values.yaml")"; then
+      ok "gcs-gke: the chart's two alerts on undelivered messages are off; infrared-kubernetes fires one, not for a message that a reload cut off, on GKE and elsewhere"
+    else
+      bad "gcs-gke: AlertmanagerFailedToSendAlerts is not replaced: $(delivery_off "$work/vmks-gke.yaml") / $(delivery_rule "$work/vmks-gke.yaml")"
+    fi
     # Four of the chart's rules wait longer than upstream before firing; the
     # sync job puts spec.for over upstream's for.
     rule_for() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
@@ -5737,9 +5776,10 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         | jq -r '[.maxLabelsPerTimeseries, .["storage.maxHourlySeries"], .["storage.maxDailySeries"], ((.["vmalert.proxyURL"] | length) > 0 | tostring)] | join(" ")')" = "40 2000000 5000000 true" ] \
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
-    # Eight summaries name a label (a reconcile's controller, the four
+    # Nine summaries name a label (a reconcile's controller, the four
     # conformance alerts' template, the writes' URL, the object store's disk
-    # that is low, a late certificate's issuer) and six descriptions
+    # that is low, a late certificate's issuer, the org whose audits failed)
+    # and six descriptions
     # (the reconcile's controller, the four conformance alerts' suite, the copy
     # of Grype's database's repository), each as vmalert reads it, the escape
     # gone. Only the copy's
@@ -5750,7 +5790,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "8 6 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "9 6 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \
