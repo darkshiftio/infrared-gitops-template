@@ -1,0 +1,23 @@
+# Strategic-merge patch on upstream's StatefulSet argocd-application-controller:
+# two application controllers that know they are two, each with a memory limit,
+# as the argocd Application's own patch makes them (README "The clusters orgs
+# own"). The operator applies this directory without the Application's patches
+# after every commit it makes, so on this branch both hold the same.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: argocd-application-controller
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: argocd-application-controller
+          env:
+            - name: ARGOCD_CONTROLLER_REPLICAS
+              value: "2"
+          resources:
+            requests:
+              memory: 512Mi
+            limits:
+              memory: 4Gi
