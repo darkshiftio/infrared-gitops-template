@@ -1616,6 +1616,33 @@ spec:
                       sourceLabels: [__name__]
                       regex: certmanager_certificate_(renewal|expiration)_timestamp_seconds|certmanager_certificate_ready_status
 [[- end ]]
+          # Whether each of Argo CD's Applications is in sync and healthy
+          # (workspace TODO 1525), which InfraredApplicationsNotAtRest reads
+          # below. Nothing else of Argo CD's is kept, and of this neither the
+          # repository's address nor what its last operation was, which would
+          # begin a new series with every sync.
+          - apiVersion: operator.victoriametrics.com/v1beta1
+            kind: VMServiceScrape
+            metadata:
+              name: argocd
+              namespace: monitoring
+            spec:
+              namespaceSelector:
+                matchNames: [argocd]
+              selector:
+                matchLabels:
+                  app.kubernetes.io/name: argocd-metrics
+              endpoints:
+                - port: metrics
+                  interval: 60s
+                  # The Application's own namespace, not Argo CD's.
+                  honorLabels: true
+                  metricRelabelConfigs:
+                    - action: keep
+                      sourceLabels: [__name__]
+                      regex: argocd_app_info
+                    - action: labeldrop
+                      regex: repo|dest_server|hydrator_status|operation|phase
           # The install's own alerts (infrared-docs-internal ADR 0069 T9): the
           # API's and the operator's metrics targets down for 10 minutes (3
           # until 2026-11-24: on saas they opened 8 Incidents in two weeks, a
@@ -1625,7 +1652,8 @@ spec:
           # down, a conformance run more than 30 minutes past its time limit or a
           # template no conformance run has passed in 36 hours, the copy of
           # Grype's database more than 36 hours old or, while it is on, none, a
-          # model key Anthropic refuses, an audit of the night that failed, a
+          # model key Anthropic refuses, an audit of the night that failed,
+          # Applications Argo CD has not brought to rest for an hour, a
           # SeaweedFS server short of disk or much fuller than another[[ if $certManager ]], a
           # certificate a day past its renewal[[ end ]][[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
           # VMSingle's own) refused for 15 minutes[[ end ]]. The operator writes the
@@ -1941,6 +1969,31 @@ spec:
                           What those audits found, or would have, reached nobody. A daily-audit run goes on past a step
                           that fails: the run's message names the step, and the step says why. The alert ends 25 hours
                           after the last failure, once a night has passed without one.
+                    # An Application that Argo CD cannot bring to rest (workspace
+                    # TODO 1525; README "An install's own alerts"). What it holds
+                    # goes on running as it was, so until this nobody was told that
+                    # a change had not arrived, or that nothing repairs a hand change
+                    # any more. The hour is counted for each Application by itself,
+                    # less five minutes for a read that fails, and all of them are
+                    # one alert: what stops one (a repository, a node pool, Argo CD
+                    # itself) mostly stops many. An org's Products, in the projects
+                    # products and org-<org>, are that org's, whose release says so.
+                    # One a person took off automatic sync waits for that person.
+                    - alert: InfraredApplicationsNotAtRest
+                      expr: |-
+                        count(count_over_time((max by (name) (
+                          argocd_app_info{job="argocd-metrics", platform="[[ $platform ]]", project!~"products|org-.+", autosync_enabled="true", sync_status!="Synced"}
+                          or argocd_app_info{job="argocd-metrics", platform="[[ $platform ]]", project!~"products|org-.+", health_status!~"Healthy|Suspended"}
+                        ))[1h:1m]) >= 55)
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "{{ `{{ $value }}` }} of this install's Applications did not get in sync and healthy in the last hour."
+                        description: >-
+                          Not at rest now, ten at most:{{ `{{ range query "sort_by_label(limitk(10, max by (name, sync_status, health_status) (argocd_app_info{job=\"argocd-metrics\", platform=\"[[ $platform ]]\", project!~\"products|org-.+\", autosync_enabled=\"true\", sync_status!=\"Synced\"} or argocd_app_info{job=\"argocd-metrics\", platform=\"[[ $platform ]]\", project!~\"products|org-.+\", health_status!~\"Healthy|Suspended\"})), \"name\")" }} {{ . | label "name" }} ({{ . | label "sync_status" }}, {{ . | label "health_status" }}){{ end }}` }}.
+                          What each holds goes on running as it was. The Application's status.conditions say why it does
+                          not sync, and status.resources which object is unhealthy.
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown
                       expr: max(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})
