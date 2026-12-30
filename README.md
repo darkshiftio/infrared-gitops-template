@@ -417,7 +417,7 @@ pull secret, existing Secrets, build registry, and the install's settings in
 | 21 | `substrate-podcert` (the same) | `components/substrate-podcert` | the same, upstream's images by digest |
 | 22 | `substrate` (the same) | `components/substrate` | the same, upstream's images by digest |
 | 23 | `substrate-actors` (the same) | `components/substrate-actors` | the same |
-| 25 | `kpack` | `components/kpack` (vendored `release-0.18.0.yaml`) | v0.18.0 |
+| 25 | `kpack` | `components/kpack` (vendored `release-0.18.0.yaml`) | v0.18.0, its webhook's memory limit 512Mi, not upstream's 200Mi |
 | 26 | `builds` (only with `.BuildRegistry`) | `components/builds` | Paketo buildpacks and stack, and the buildpacks lifecycle 0.21.32, by digest |
 | 30 | `victoria-metrics-k8s-stack` | https://victoriametrics.github.io/helm-charts/; VMSingle keeps its data on a 10Gi claim of the default class, but on k3s with the stores on an `emptyDir` of up to 10Gi, each `.MetricsStorage` instead when it is set (see "Metrics with the stores" and "The metrics store's size"; on Google Cloud with a gcs backup bucket, copied there every night, see "The metrics' nightly copy") | 0.95.0, with the operator v0.75.2 by tag (the chart takes no digest), VictoriaMetrics v1.158.0 and Alertmanager v0.35.1 by tag (the operator reads their versions from it), and Grafana 13.4.0, k8s-sidecar 2.18.0, node-exporter v1.13.1 and kube-rbac-proxy v0.23.1 by digest, each ahead of the chart's own |
 | 30 | `telemetry` (with `.Telemetry.URL`, and the metrics stack left out) | `components/telemetry`: one vmagent that remote-writes to that URL (see "The telemetry plane") | vmagent v1.158.0, by digest |
