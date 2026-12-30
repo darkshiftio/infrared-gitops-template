@@ -1,0 +1,6 @@
+# The budget of a cluster's own DNS (the `cluster-dns` Applications, wave 1).
+# See budget.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - budget.yaml
