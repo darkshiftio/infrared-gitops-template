@@ -5776,9 +5776,10 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         | jq -r '[.maxLabelsPerTimeseries, .["storage.maxHourlySeries"], .["storage.maxDailySeries"], ((.["vmalert.proxyURL"] | length) > 0 | tostring)] | join(" ")')" = "40 2000000 5000000 true" ] \
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
-    # Eight summaries name a label (a reconcile's controller, the four
+    # Nine summaries name a label (a reconcile's controller, the four
     # conformance alerts' template, the writes' URL, the object store's disk
-    # that is low, a late certificate's issuer) and six descriptions
+    # that is low, a late certificate's issuer, the org whose audits failed)
+    # and six descriptions
     # (the reconcile's controller, the four conformance alerts' suite, the copy
     # of Grype's database's repository), each as vmalert reads it, the escape
     # gone. Only the copy's
@@ -5789,7 +5790,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "8 6 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "9 6 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \
