@@ -2060,6 +2060,81 @@ func TestTenantStores(t *testing.T) {
 	}
 }
 
+// The budget of a cluster's own DNS (workspace TODO 1455): GKE runs two kube-dns
+// pods with none, so replacing machines can end both at once. This cluster gets
+// it where its nodes are Google Cloud's, and each workload cluster with an edge
+// of its own whatever the cloud here. It never takes in EKS's CoreDNS, which has
+// a budget already: a pod under two can never be evicted.
+func TestClusterDNS(t *testing.T) {
+	base := Data{ClusterName: "c1", ClusterFlavor: "k3s", GitopsRepoURL: "https://github.com/acme/gitops",
+		DefaultBranch: "main", InfraredChartRepo: "ghcr.io/darkshiftio/charts", InfraredChartVersion: "0.1.0",
+		InfraredNamespace: "infrared", TemplateVersion: "v0.1.0", Edge: "gateway", PlatformDomain: "darkshift.cloud",
+		InfraredHost: "infrared.darkshift.io", TunnelID: "6ff42ae2-765d-4adf-8112-31c55c1551ef"}
+	zones := []ZoneEdge{{Cluster: "zone-a", TunnelID: "0a1b2c3d-1111-4222-8333-444455556666"},
+		{Cluster: "zone-b", TunnelID: "0b1b2c3d-1111-4222-8333-444455556666"}}
+	// What render returns: the Applications, the budget and the AppProjects.
+	render := func(change func(*Data)) (apps, budget, projects string) {
+		t.Helper()
+		d := base
+		change(&d)
+		if err := validate(d); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(t.TempDir(), "out")
+		if _, err := Render(filepath.Join("..", "..", "template"), out, d); err != nil {
+			t.Fatal(err)
+		}
+		read := func(f string) string {
+			b, err := os.ReadFile(filepath.Join(out, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b)
+		}
+		return read("registry/clusters/c1/components/cluster-dns.yaml"), read("components/cluster-dns/budget.yaml"),
+			read("components/appprojects/appprojects.yaml")
+	}
+	here := "  project: platform\n"
+	there := func(cluster string) string { return "    name: " + cluster + "\n    namespace: kube-system\n" }
+	for _, c := range []struct {
+		name     string
+		change   func(*Data)
+		here     int
+		clusters []string
+	}{
+		{"no cloud", func(*Data) {}, 0, nil},
+		{"AWS", func(d *Data) { d.Cloud = "aws" }, 0, nil},
+		{"Google Cloud", func(d *Data) { d.Cloud = "gcp" }, 1, nil},
+		{"Google Cloud, disabled", func(d *Data) { d.Cloud, d.ZoneEdges, d.Disabled = "gcp", zones, []string{"cluster-dns"} }, 0, nil},
+		{"zone edges alone", func(d *Data) { d.ZoneEdges = zones }, 0, []string{"zone-a", "zone-b"}},
+		{"Google Cloud with zone edges", func(d *Data) { d.Cloud, d.ZoneEdges = "gcp", zones }, 1, []string{"zone-a", "zone-b"}},
+	} {
+		apps, _, projects := render(c.change)
+		if n := strings.Count(apps, "kind: Application\n"); n != c.here+len(c.clusters) || strings.Count(apps, "path: components/cluster-dns\n") != n {
+			t.Errorf("%s: %d Applications, want %d, each of components/cluster-dns", c.name, n, c.here+len(c.clusters))
+		}
+		if strings.Count(apps, here) != c.here || strings.Count(apps, "    server: https://kubernetes.default.svc\n    namespace: kube-system\n") != c.here {
+			t.Errorf("%s: this cluster's Application is there %d times, want %d", c.name, strings.Count(apps, here), c.here)
+		}
+		for _, cluster := range c.clusters {
+			if !strings.Contains(apps, there(cluster)) {
+				t.Errorf("%s: no Application puts the budget on %s", c.name, cluster)
+			}
+			// Without this Argo CD refuses the Application.
+			if !strings.Contains(projects, "    - name: "+cluster+"\n      namespace: kube-system\n") {
+				t.Errorf("%s: the AppProject zone-edges does not let it onto %s", c.name, cluster)
+			}
+		}
+	}
+	_, budget, _ := render(func(*Data) {})
+	for _, want := range []string{"kind: PodDisruptionBudget\n", "  namespace: kube-system\n", "  maxUnavailable: 1\n", "      k8s-app: kube-dns\n",
+		"  unhealthyPodEvictionPolicy: AlwaysAllow\n", "      - key: eks.amazonaws.com/component\n        operator: DoesNotExist\n"} {
+		if !strings.Contains(budget, want) {
+			t.Errorf("the budget lacks %q", want)
+		}
+	}
+}
+
 // Each workload cluster's own edge (infrared-docs-internal ADR 0104 D2): the
 // operator hands ZoneEdges by its Go name, absent is none; they need a gateway
 // edge with a platform domain and Infrared's own name, and no private edge;
@@ -2115,6 +2190,7 @@ func TestZoneEdges(t *testing.T) {
 	files := []string{"registry/clusters/c1/components/zone-edges.yaml", "components/zone-edge/kustomization.yaml",
 		"components/zone-edge/gateway.yaml", "components/zone-edge/tunnel.yaml", "components/zone-edge/auth.yaml",
 		"components/zone-edge/edge-auth.conf",
+		"components/zone-edge-critical/kustomization.yaml", "components/zone-edge-critical/quota.yaml",
 		"components/zone-metrics/kustomization.yaml", "components/zone-metrics/reader.yaml"}
 	render := func(d Data) map[string]string {
 		t.Helper()
@@ -2172,13 +2248,49 @@ func TestZoneEdges(t *testing.T) {
 	// Rollouts that fit on the cluster's system nodes (workspace TODO 1123): the controller's and the proxy's add no
 	// pod, and the proxy keeps two replicas with a budget of one, so one serves through a rollout or a drain.
 	surge0 := "type: RollingUpdate\n%[1]srollingUpdate:\n%[1]s  maxSurge: 0\n%[1]s  maxUnavailable: 1\n"
-	if want := "deployment:\n            envoyGateway:\n              strategy:\n                " +
+	if want := "deployment:\n            priorityClassName: system-cluster-critical\n            envoyGateway:\n              strategy:\n                " +
 		fmt.Sprintf(surge0, "                "); strings.Count(apps, want) != len(two) {
 		t.Errorf("zone-edges.yaml: each cluster's Envoy Gateway controller rolls with maxSurge 0, maxUnavailable 1 (%q):\n%s", want, apps)
 	}
 	if gw, want := got["components/zone-edge/gateway.yaml"], "replicas: 2\n        strategy:\n          "+
-		fmt.Sprintf(surge0, "          ")+"      envoyPDB:\n        minAvailable: 1\n"; !strings.Contains(gw, want) {
+		fmt.Sprintf(surge0, "          ")+"        pod:\n"; !strings.Contains(gw, want) || !strings.Contains(gw, "      envoyPDB:\n        minAvailable: 1\n") {
 		t.Errorf("gateway.yaml: the EnvoyProxy keeps 2 replicas, rolls with maxSurge 0, maxUnavailable 1, and a budget of 1 (%q):\n%s", want, gw)
+	}
+	// Nothing that empties one node takes both proxies, nor both of cloudflared's pods: each of the two asks for a node
+	// without the other.
+	apart := func(indent string, labels ...string) string {
+		s := indent + "affinity:\n" + indent + "  podAntiAffinity:\n" + indent + "    requiredDuringSchedulingIgnoredDuringExecution:\n" +
+			indent + "      - labelSelector:\n" + indent + "          matchLabels:\n"
+		for _, l := range labels {
+			s += indent + "            " + l + "\n"
+		}
+		return s + indent + "        topologyKey: kubernetes.io/hostname\n"
+	}
+	for f, want := range map[string]string{
+		"components/zone-edge/gateway.yaml": apart("          ", "gateway.envoyproxy.io/owning-gateway-name: edge",
+			"gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway-system"),
+		"components/zone-edge/tunnel.yaml": apart("      ", "app.kubernetes.io/name: cloudflared"),
+	} {
+		if !strings.Contains(got[f], want) {
+			t.Errorf("%s: the two replicas never share a node (%q):\n%s", f, want, got[f])
+		}
+	}
+	// The cloud's own pods, replaced on every node by an upgrade, do not take the edge's room first: each of its workloads
+	// has the critical class, and the quota without which GKE refuses it there is in place before the first of them.
+	for _, f := range []string{"components/zone-edge/gateway.yaml", "components/zone-edge/tunnel.yaml", "components/zone-edge/auth.yaml"} {
+		if strings.Count(got[f], " priorityClassName: system-cluster-critical\n") != 1 {
+			t.Errorf("%s: its pods are system-cluster-critical:\n%s", f, got[f])
+		}
+	}
+	for app := range strings.SplitSeq(apps, "\n---\n") {
+		if controller := strings.Contains(app, "chart: gateway-helm\n"); controller != strings.Contains(app, "      path: components/zone-edge-critical\n") {
+			t.Errorf("zone-edges.yaml: the controller's Application, and no other, applies components/zone-edge-critical:\n%s", app)
+		}
+	}
+	if q := got["components/zone-edge-critical/quota.yaml"]; !strings.Contains(q, "kind: ResourceQuota\n") || !strings.Contains(q, "  namespace: envoy-gateway-system\n") ||
+		!strings.Contains(q, "    argocd.argoproj.io/sync-wave: \"-1\"\n") ||
+		!strings.Contains(q, "      - scopeName: PriorityClass\n        operator: In\n        values: [system-cluster-critical]\n") {
+		t.Errorf("quota.yaml: admits the class in the edge's namespace, before the controller:\n%s", q)
 	}
 	if strings.Count(apps, "project: zone-edges\n") != 6 || strings.Contains(apps, mgmt) {
 		t.Errorf("zone-edges.yaml: every Application in zone-edges, and never the management cluster's tunnel:\n%s", apps)

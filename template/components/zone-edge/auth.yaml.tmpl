@@ -38,6 +38,7 @@ spec:
       labels:
         app.kubernetes.io/name: edge-auth
     spec:
+      priorityClassName: system-cluster-critical
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:

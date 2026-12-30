@@ -46,14 +46,21 @@ spec:
             enabled: false
           # The controller's rollout replaces its one pod and adds none, so it
           # fits on the cluster's system nodes with no room for a second
-          # (workspace TODO 1123). The edge keeps serving while it restarts.
+          # (workspace TODO 1123). The edge keeps serving while it restarts,
+          # but a proxy that starts takes its configuration from it, so it
+          # ranks with the cluster's own critical pods, as they do.
           deployment:
+            priorityClassName: system-cluster-critical
             envoyGateway:
               strategy:
                 type: RollingUpdate
                 rollingUpdate:
                   maxSurge: 0
                   maxUnavailable: 1
+    # What lets the edge's pods take that rank, before the controller.
+    - repoURL: [[ $.GitopsRepoURL ]]
+      targetRevision: [[ $.DefaultBranch ]]
+      path: components/zone-edge-critical
   destination:
     name: [[ .Cluster ]]
     namespace: envoy-gateway-system

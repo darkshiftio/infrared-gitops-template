@@ -64,6 +64,7 @@ spec:
         # ConfigMap above bumps this, so the pods roll.
         infrared.darkshift.io/config-revision: "2"
     spec:
+      priorityClassName: system-cluster-critical
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

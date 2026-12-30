@@ -4361,6 +4361,20 @@ for v in "k3s api-priority cert-manager external-secrets infisical kpack victori
   done
 done
 
+# cluster-dns renders where the nodes are Google Cloud's, and each variant there
+# leaves infisical out as well: so with two renders of its own.
+"$work/render" -out "$work/cluster-dns-on" -cluster demo-dns -flavor k3s -build-registry "" -cloud gcp >/dev/null
+"$work/render" -out "$work/cluster-dns-off" -cluster demo-dns -flavor k3s -build-registry "" -cloud gcp -disabled '["cluster-dns"]' >/dev/null
+dns_reg=registry/clusters/demo-dns/components
+changed="$({ diff -rq "$work/cluster-dns-on" "$work/cluster-dns-off" || true; } | sed -E "s#^Files $work/cluster-dns-on/(.*) and .* differ\$#\\1#" | sort | tr '\n' ' ' | sed 's/ $//')"
+if holds_objects "$work/cluster-dns-on/$dns_reg/cluster-dns.yaml" && ! holds_objects "$work/cluster-dns-off/$dns_reg/cluster-dns.yaml" \
+    && [ "$changed" = "$(words "README.md $dns_reg/cluster-dns.yaml $dns_reg/infrared.yaml")" ] \
+    && [ "$(yq -o json -I0 '.spec.sources[0].helm.valuesObject.components.disabled' "$work/cluster-dns-off/$dns_reg/infrared.yaml")" = '["cluster-dns"]' ]; then
+  ok "disabled cluster-dns, on Google Cloud: its Application is left out, the infrared Application carries it, nothing else changes"
+else
+  bad "disabled cluster-dns, on Google Cloud: changed '$changed'"
+fi
+
 # On the platform domain's own token (ADR 0063), external-dns-domain is left
 # out by its own name, and with external-dns, whose second one it is.
 for v in "external-dns external-dns external-dns-domain" "external-dns-domain external-dns-domain"; do

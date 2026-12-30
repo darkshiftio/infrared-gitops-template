@@ -1,0 +1,31 @@
+[[- if and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges -]]
+# The edge's pods, the controller, Envoy, cloudflared and edge-auth, rank with
+# the cluster's own critical ones: system-cluster-critical. An upgrade of the
+# control plane replaces the cloud's own pods on every node within minutes, many
+# with a second pod beside the first, and on a full node those take the room of
+# pods with no rank (workspace TODO 1123). At this rank such a second pod waits,
+# and one the cloud needs on every node (system-node-critical) takes the room of
+# what matters less first.
+#
+# GKE admits a pod of a critical class only where a quota names the class
+# (https://kubernetes.io/docs/concepts/policy/resource-quotas/#limiting-priorityclass-consumption-by-default),
+# as components/substrate has for its own. Its limit never holds the edge back.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: edge-critical-pods
+  namespace: envoy-gateway-system
+  annotations:
+    # Before the controller, whose pod it admits.
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  hard:
+    pods: 1G
+  scopeSelector:
+    matchExpressions:
+      - scopeName: PriorityClass
+        operator: In
+        values: [system-cluster-critical]
+[[- else -]]
+# No workload cluster has an edge of its own (ADR 0104 D2): no quota.
+[[- end ]]

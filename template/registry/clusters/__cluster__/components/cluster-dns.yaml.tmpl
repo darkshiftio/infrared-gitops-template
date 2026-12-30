@@ -1,0 +1,94 @@
+[[- $on := true ]][[ range .Disabled ]][[ if eq . "cluster-dns" ]][[ $on = false ]][[ end ]][[ end ]]
+[[- $here := eq .Cloud "gcp" ]]
+[[- $zones := and (eq .Edge "gateway") .PlatformDomain .InfraredHost (not .PrivateEdge) .ZoneEdges ]]
+[[- if not $on -]]
+# cluster-dns is left out: the Installation names it among its disabled
+# components (INFRARED_DISABLED_COMPONENTS), so this file holds no objects.
+[[- else if or $here $zones -]]
+# A budget for the cluster's own DNS (components/cluster-dns), so that replacing
+# machines never ends both of GKE's kube-dns pods at once. Wave 1: it needs
+# nothing else.
+[[- if $here ]]
+#
+# On this cluster, whose machines are Google Cloud's.
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-dns
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+    infrared.darkshift.io/layer: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: [[ .GitopsRepoURL ]]
+    targetRevision: [[ .DefaultBranch ]]
+    path: components/cluster-dns
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+[[- end ]]
+[[- if $zones ]]
+[[- range .ZoneEdges ]]
+---
+# On [[ .Cluster ]], which serves its zones through an edge of its own: the
+# edge asks the cluster's DNS for every sign-in check.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-dns-[[ .Cluster ]]
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+    infrared.darkshift.io/layer: edge
+    infrared.darkshift.io/cluster: [[ .Cluster ]]
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: zone-edges
+  source:
+    repoURL: [[ $.GitopsRepoURL ]]
+    targetRevision: [[ $.DefaultBranch ]]
+    path: components/cluster-dns
+  destination:
+    name: [[ .Cluster ]]
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+[[- end ]]
+[[- end ]]
+[[- else -]]
+# Neither this cluster's machines nor any workload cluster with an edge of its
+# own are known to be Google Cloud's, whose DNS is what needs the budget, so
+# this file holds no objects.
+[[- end ]]
