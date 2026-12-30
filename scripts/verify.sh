@@ -976,7 +976,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
     want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning InfraredModelKeyRefused:critical"
-    want_rules="$want_rules InfraredDailyAuditFailed:warning InfraredApplicationsNotAtRest:warning"
+    want_rules="$want_rules InfraredDailyAuditFailed:warning InfraredApplicationsNotAtRest:warning InfraredActorLeftBehind:warning"
     [ -n "$tele_url" ] && want_rules="$want_rules InfraredTelemetryWritesFailing:warning"
     if [ "$(jq -r '[.spec.groups[0].rules[] | .alert + ":" + .labels.severity] | join(" ")' <<<"$vmrule_json")" = "$want_rules" ] \
       && jq -e '[.spec.groups[0].rules[] | select(.labels.infrared_platform != "true" or has("labels") and (.labels | has("infrared_product")))] | length == 0' <<<"$vmrule_json" >/dev/null \
@@ -1125,6 +1125,18 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       ok "$variant: Applications Argo CD has not brought to rest for an hour are one alert on platform $want_platform, an org's Products and what a person holds out of sync left out"
     else
       bad "$variant: the alert on Applications that are not at rest is wrong: $apps_rule"
+    fi
+    # An actor no run is at work in (workspace TODO 1527; README "An install's
+    # own alerts"): more steps on actors than runs at work, for an hour, on this
+    # platform alone. An operator just started counts no runs for a moment.
+    want_actor="max(infrared_actor_pool_steps{job=\"infrared-operator\", platform=\"$want_platform\"})
+> (sum(infrared_runs{job=\"infrared-operator\", platform=\"$want_platform\", phase=\"Running\"}) or vector(0))"
+    actor_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredActorLeftBehind")' <<<"$vmrule_json")"
+    if [ "$(jq -r '.expr' <<<"$actor_rule")" = "$want_actor" ] \
+      && jq -e '.for == "1h" and .labels == {severity: "warning", infrared_platform: "true"} and (.annotations | keys) == ["description", "summary"]' <<<"$actor_rule" >/dev/null; then
+      ok "$variant: an actor of Agent Substrate's that no run is at work in for an hour is an alert on platform $want_platform"
+    else
+      bad "$variant: the alert on an actor left behind is wrong: $actor_rule"
     fi
     installs_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .data[\"infrared-installs.json\"]")"
     if [ "$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .metadata.namespace + \" \" + .metadata.labels.grafana_dashboard")" = "monitoring 1" ] \
@@ -5503,11 +5515,12 @@ fi
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
 # selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 53 lines that go
+# writes-failing rule alone. Text first, comments aside: the 55 lines that go
 # are the label, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the five lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
-# InfraredApplicationsNotAtRest's (two and one), the seven lines of the
+# InfraredApplicationsNotAtRest's (two and one), the two of
+# InfraredActorLeftBehind's, the seven lines of the
 # copy of Grype's database's since and cost that query the store, the
 # certificates' description, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
@@ -5520,7 +5533,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 53 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 55 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
