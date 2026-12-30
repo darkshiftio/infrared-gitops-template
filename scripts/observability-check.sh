@@ -189,7 +189,7 @@ scalar() { raw "${2:-$CTX}" "$VMSINGLE" 8428 "/api/v1/query?query=$(enc "$1")" |
 # free local port, left in $port.
 forward() {
   local out="$work/forward-$1"
-  k -n "$MON" port-forward "service/$1" ":$2" >"$out" 2>&1 &
+  kubectl --context "$CTX" -n "$MON" port-forward "service/$1" ":$2" >"$out" 2>&1 &
   pfs="$pfs $!"
   port=""
   for _ in $(seq 1 30); do

@@ -157,7 +157,7 @@ repo="${repo%:*}"
 digest="${image##*@}"
 case "$digest" in sha256:*) ;; *) die "$image is not pinned by digest" ;; esac
 port=$((20000 + RANDOM % 20000))
-k -n registry port-forward service/zot "$port:${REG##*:}" >/dev/null 2>&1 &
+kubectl --context "$CTX" -n registry port-forward service/zot "$port:${REG##*:}" >/dev/null 2>&1 &
 pf=$!
 for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$port/v2/" && break || sleep 1; done
 # read_as <org or empty>: the status of a manifest read of <org>'s image, as
