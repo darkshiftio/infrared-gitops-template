@@ -1035,12 +1035,12 @@ func TestTenancyFields(t *testing.T) {
 	const quotas = `{"enabled":true,"zones":{"cpu":"2","memory":"4Gi","storage":"10Gi","pods":20,"volumes":4},"builds":{"concurrency":2,"memory":"4Gi"}}`
 	path := filepath.Join(t.TempDir(), "data.json")
 	full, err := json.Marshal(map[string]any{"clusterName": "c1", "TenantPods": pods, "TenantQuotas": quotas,
-		"AdmissionPolicies": true, "DenyLogging": true, "ArgoCDRestrictDefaultProject": true})
+		"AdmissionPolicies": true, "DenyLogging": true, "ArgoCDRestrictDefaultProject": true, "ArgoCDOrgClusterMemory": "4Gi"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for body, want := range map[string]Data{
-		string(full): {TenantPods: pods, TenantQuotas: quotas, AdmissionPolicies: true, DenyLogging: true, ArgoCDRestrictDefaultProject: true},
+		string(full): {TenantPods: pods, TenantQuotas: quotas, AdmissionPolicies: true, DenyLogging: true, ArgoCDRestrictDefaultProject: true, ArgoCDOrgClusterMemory: "4Gi"},
 		`{"clusterName": "c1", "DenyLogging": true}`: {DenyLogging: true},
 		`{"clusterName": "c1"}`:                      {},
 	} {
@@ -1052,7 +1052,8 @@ func TestTenancyFields(t *testing.T) {
 			t.Fatalf("%s: %v", body, err)
 		}
 		got := Data{TenantPods: d.TenantPods, TenantQuotas: d.TenantQuotas, AdmissionPolicies: d.AdmissionPolicies,
-			DenyLogging: d.DenyLogging, ArgoCDRestrictDefaultProject: d.ArgoCDRestrictDefaultProject}
+			DenyLogging: d.DenyLogging, ArgoCDRestrictDefaultProject: d.ArgoCDRestrictDefaultProject,
+			ArgoCDOrgClusterMemory: d.ArgoCDOrgClusterMemory}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: loaded %+v, want %+v", body, got, want)
 		}

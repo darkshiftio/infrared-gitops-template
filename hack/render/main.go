@@ -403,6 +403,13 @@ type Data struct {
 	// the platform org's gitops repo alone (ADR 0066 D10), and the infrared
 	// Application carries the setting. False renders as before.
 	ArgoCDRestrictDefaultProject bool `json:"ArgoCDRestrictDefaultProject,omitempty"`
+	// ArgoCDOrgClusterMemory is the operator's
+	// INFRARED_ARGOCD_ORG_CLUSTER_MEMORY, the Infrared chart's
+	// tenancy.argoCD.orgClusterMemory, a Kubernetes quantity such as 4Gi: Argo
+	// CD runs two application controllers with this memory limit each, one of
+	// them for the clusters orgs own, and the infrared Application carries the
+	// setting. Empty renders as before.
+	ArgoCDOrgClusterMemory string `json:"ArgoCDOrgClusterMemory,omitempty"`
 	// BuildCaps is the operator's INFRARED_BUILD_CAPS, the Infrared chart's
 	// tenancy.buildCaps, as one line of JSON ({"enabled": true,
 	// "deadlineMinutes": ..., "minutesPerOrgPerDay": ...}): each tenant
@@ -973,6 +980,7 @@ func main() {
 	flag.BoolVar(&d.AdmissionPolicies, "admission-policies", false, "AdmissionPolicies: the operator's admission policies on tenants' namespaces (INFRARED_ADMISSION_POLICIES)")
 	flag.BoolVar(&d.DenyLogging, "deny-logging", false, "DenyLogging: GKE logs the denies of tenants' namespaces (INFRARED_DENY_LOGGING)")
 	flag.BoolVar(&d.ArgoCDRestrictDefaultProject, "argocd-restrict-default-project", false, "ArgoCDRestrictDefaultProject: Argo CD's default project takes the platform's root alone (INFRARED_ARGOCD_RESTRICT_DEFAULT_PROJECT)")
+	flag.StringVar(&d.ArgoCDOrgClusterMemory, "argocd-org-cluster-memory", "", "ArgoCDOrgClusterMemory: Argo CD runs a second application controller, for the clusters orgs own, and each of the two has this memory limit, e.g. 4Gi (INFRARED_ARGOCD_ORG_CLUSTER_MEMORY; empty: one controller, no limit)")
 	flag.StringVar(&d.BuildCaps, "build-caps", "", `BuildCaps: the chart's tenancy.buildCaps as one line of JSON, {"enabled":true,"deadlineMinutes":20,"minutesPerOrgPerDay":60} (INFRARED_BUILD_CAPS; empty for none)`)
 	flag.StringVar(&d.TenantStorage, "tenant-storage", "", `TenantStorage: the chart's tenancy.tenantStorage as one line of JSON, {"enabled":true,"capGi":400,"minDiskGi":10} (INFRARED_TENANT_STORAGE; empty for none)`)
 	flag.StringVar(&d.MetricsStorage, "metrics-storage", "",
@@ -1100,6 +1108,9 @@ func mergeDataFile(d *Data, path string) error {
 		"deny-logging":           func() { d.DenyLogging = explicit.DenyLogging },
 		"argocd-restrict-default-project": func() {
 			d.ArgoCDRestrictDefaultProject = explicit.ArgoCDRestrictDefaultProject
+		},
+		"argocd-org-cluster-memory": func() {
+			d.ArgoCDOrgClusterMemory = explicit.ArgoCDOrgClusterMemory
 		},
 		"build-caps":        func() { d.BuildCaps = explicit.BuildCaps },
 		"tenant-storage":    func() { d.TenantStorage = explicit.TenantStorage },
