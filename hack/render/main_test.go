@@ -2128,7 +2128,7 @@ func TestClusterDNS(t *testing.T) {
 	}
 	_, budget, _ := render(func(*Data) {})
 	for _, want := range []string{"kind: PodDisruptionBudget\n", "  namespace: kube-system\n", "  maxUnavailable: 1\n", "      k8s-app: kube-dns\n",
-		"      - key: eks.amazonaws.com/component\n        operator: DoesNotExist\n"} {
+		"  unhealthyPodEvictionPolicy: AlwaysAllow\n", "      - key: eks.amazonaws.com/component\n        operator: DoesNotExist\n"} {
 		if !strings.Contains(budget, want) {
 			t.Errorf("the budget lacks %q", want)
 		}
