@@ -4354,7 +4354,9 @@ done
 # --- Disabled leaves a component out, and changes nothing else ----------------------
 # Each optional component, named in Disabled on a variant that renders it: its
 # Application holds no objects, and only it, the repo's README.md and the
-# infrared Application, which carries the list, change.
+# infrared Application, which carries the list, change. What the metrics stack
+# reads of cert-manager leaves with it, and nothing else of the stack does: the
+# scrape of its controller and the alert on its certificates.
 # appprojects, argocd and infrared cannot be disabled (hack/render refuses them).
 # render_again <variant> <out> [flags]: renders a variant of the list above again.
 render_again() {
@@ -4389,11 +4391,19 @@ for v in "k3s api-priority cert-manager external-secrets infisical kpack victori
     infrared="registry/clusters/$cluster/components/infrared.yaml"
     changed="$({ diff -rq "$work/$base" "$out" || true; } | sed -E "s#^Files $work/$base/(.*) and .* differ\$#\\1#" | sort | tr '\n' ' ' | sed 's/ $//')"
     want="$(printf '%s\n' README.md "$app" "$infrared" | sort | tr '\n' ' ' | sed 's/ $//')"
-    if holds_objects "$work/$base/$app" && ! holds_objects "$out/$app" && [ "$changed" = "$want" ] \
+    rest="nothing else changes"; alone=true
+    if [ "$name" = cert-manager ]; then
+      stack="registry/clusters/$cluster/components/victoria-metrics-k8s-stack.yaml"
+      want="$(words "$want $stack")"; rest="its scrape and its alert leave the metrics stack, $rest"
+      [ "$(yq -o json 'del(.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager"))
+        | del(.spec.source.helm.valuesObject.extraObjects[].spec.groups[].rules[] | select(.alert == "InfraredCertificateNotRenewed"))' "$work/$base/$stack")" \
+        = "$(yq -o json . "$out/$stack")" ] || alone=false
+    fi
+    if holds_objects "$work/$base/$app" && ! holds_objects "$out/$app" && [ "$changed" = "$want" ] && [ "$alone" = true ] \
         && [ "$(yq -o json -I0 '.spec.sources[0].helm.valuesObject.components.disabled' "$out/$infrared")" = "[\"$name\"]" ]; then
-      ok "disabled $name: its Application is left out, the infrared Application carries it, nothing else changes"
+      ok "disabled $name: its Application is left out, the infrared Application carries it, $rest"
     else
-      bad "disabled $name: changed '$changed'; want $want, an empty $app and components.disabled [\"$name\"]"
+      bad "disabled $name: changed '$changed'; want $want, an empty $app, components.disabled [\"$name\"] and, of the metrics stack, what reads it alone ($alone)"
     fi
   done
 done
