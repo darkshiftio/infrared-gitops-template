@@ -2074,6 +2074,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredDailyAuditFailed` | a step of the AgentWorkflow `daily-audit` failed in the last 25 hours, by `org`, at once: the operator's `infrared_step_attempts_total` with the outcome `failed` or `dead_lettered`. Not of an org that signed itself up, and not where Anthropic refused an audit's model call, which is the alert above | warning |
 | `InfraredApplicationsNotAtRest` | one or more of the install's own Argo CD Applications have not been in sync and healthy for 55 of the last 60 minutes, all of them in one alert: `argocd_app_info` (the scrape `argocd`) with a `sync_status` other than `Synced`, or a `health_status` other than `Healthy` or `Suspended`. Not an org's Products (the projects `products` and `org-<org>`), and not the sync of one a person took off automatic sync | warning |
 | `InfraredActorLeftBehind` | for an hour, more agent steps have held an actor of Agent Substrate's than runs are at work: the operator's `infrared_actor_pool_steps` above its `infrared_runs{phase="Running"}`; its value is how many steps | warning |
+| `InfraredImageNotPulled` | with `.Stores` and `.Registry` only, where the template runs the registry: one or more containers have waited ten of the last twelve minutes for an image from the install's own registry, on its cluster or on a workload cluster, all of them in one alert: `kube_pod_container_status_waiting_reason` with `ImagePullBackOff` or `ErrImagePull`, of a container whose `image_spec` (`kube_pod_container_info`) begins with the registry's address; its value is how many containers | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -2159,6 +2160,19 @@ work. A run at work hides a lost one while it lasts: on a busy install the alert
 may come only when the install rests. Without an elastic pool of workers
 (the chart's `runner.actors.maxWorkers`) the operator counts no steps, and it
 never fires.
+
+`InfraredImageNotPulled` is for an image the install holds and a pod does not
+get. The registry inside the cluster is the install's, and so is the credential
+that reads it, so a container that waits for an image from there waits for the
+install, whoever's app it is. A few minutes are normal, while the registry
+starts or a credential arrives; ten are not. The ten are counted for each
+container by itself, out of the last twelve since a read may fail, so several
+that wait a little one after the other fire nothing. The kubelet gives its two
+reasons in turns, which is one wait. All that waited ten minutes are one alert:
+the `summary` counts them and the `description` names ten, each with its cluster,
+since a workload cluster's pods are seen wherever Infrared reads that cluster's
+metrics. An image from another registry is left out, a matter for whoever chose
+it, and so is an init container, whose waiting has a series of its own.
 
 The chart's own `ServiceDown` and `TargetDown` fire beside these for the
 stack's components, and take the same route.
