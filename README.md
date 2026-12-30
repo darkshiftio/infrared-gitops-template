@@ -2063,6 +2063,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredDailyAuditFailed` | a step of the AgentWorkflow `daily-audit` failed in the last 25 hours, by `org`, at once: the operator's `infrared_step_attempts_total` with the outcome `failed` or `dead_lettered`. Not of an org that signed itself up, and not where Anthropic refused an audit's model call, which is the alert above | warning |
 | `InfraredApplicationsNotAtRest` | one or more of the install's own Argo CD Applications have not been in sync and healthy for 55 of the last 60 minutes, all of them in one alert: `argocd_app_info` (the scrape `argocd`) with a `sync_status` other than `Synced`, or a `health_status` other than `Healthy` or `Suspended`. Not an org's Products (the projects `products` and `org-<org>`), and not the sync of one a person took off automatic sync | warning |
 | `InfraredActorLeftBehind` | for an hour, more agent steps have held an actor of Agent Substrate's than runs are at work: the operator's `infrared_actor_pool_steps` above its `infrared_runs{phase="Running"}`; its value is how many steps | warning |
+| `InfraredGiteaCorrectionsRepeating` | the operator has set the same kind of setting of an org's Gitea steps user or team back more than 3 times in 3 hours, for 15 minutes: its `infrared_gitea_corrections_total`, by `object` (`steps_user`, `steps_team`, `team_member`, `team_repository`), one alert for each however many orgs; its value is how many orgs | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -2148,6 +2149,21 @@ work. A run at work hides a lost one while it lasts: on a busy install the alert
 may come only when the install rests. Without an elastic pool of workers
 (the chart's `runner.actors.maxWorkers`) the operator counts no steps, and it
 never fires.
+
+`InfraredGiteaCorrectionsRepeating` (workspace TODO 1513) is for a setting of
+Gitea that the operator and something else keep changing between them. The
+operator checks each org's steps user and steps team every 30 minutes, and sets
+back what it finds changed: a person's change is set back once. Gitea answers
+`none` for a team given by units, whatever permission it was made with, and the
+operator took that for a change: it set every org's steps team back on every
+pass, recording an Event each time, and nothing said so. At two passes an hour
+the fourth correction comes an hour and a half after the first, more than 3 in 3
+hours; a restart of the operator adds a pass, and a slower loop, once an hour,
+stays below it. Each kind of setting is one alert however many orgs it is set back in,
+since one cause sets it back in all of them, and the `description` names ten. The
+Events `GiteaStepsTeamChanged` and `GiteaStepsUserChanged` on the GitProvider
+`gitea` in the org's namespace say what each pass set back. It ends once 3 hours
+hold 3 or fewer, an hour and a half after the loop stops.
 
 The chart's own `ServiceDown` and `TargetDown` fire beside these for the
 stack's components, and take the same route.

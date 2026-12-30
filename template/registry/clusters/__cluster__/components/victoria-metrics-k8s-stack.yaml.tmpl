@@ -1654,7 +1654,8 @@ spec:
           # Grype's database more than 36 hours old or, while it is on, none, a
           # model key Anthropic refuses, an audit of the night that failed,
           # Applications Argo CD has not brought to rest for an hour, an actor
-          # of Agent Substrate's no run is at work in, a
+          # of Agent Substrate's no run is at work in, a setting of the Gitea
+          # steps user or team the operator keeps setting back, a
           # SeaweedFS server short of disk or much fuller than another[[ if $certManager ]], a
           # certificate a day past its renewal[[ end ]][[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
           # VMSingle's own) refused for 15 minutes[[ end ]]. The operator writes the
@@ -2017,6 +2018,35 @@ spec:
                           agent may go on spending. It is a Secret in its org's namespace with the label
                           infrared.darkshift.io/actor-attempt and without the annotation infrared.darkshift.io/ended. The
                           operator's log (actor-sweep) says what the sweep could not do.
+                    # A setting of the Gitea steps user or team that the operator
+                    # keeps setting back (workspace TODO 1513; README "An install's
+                    # own alerts"). It checks them in each org every 30 minutes and
+                    # sets back what someone changed, once. Setting one back on pass
+                    # after pass is a loop: Gitea answers other than what the operator
+                    # wrote, or another writer changes it again. Gitea answers none for
+                    # a team's permission, which the operator took for a change, so it
+                    # set each org's steps team back every half hour, unseen. At two
+                    # passes an hour the fourth correction, more than three in three
+                    # hours, comes an hour and a half after the first; a person's change
+                    # is one. One alert for each kind of setting, however many orgs, as
+                    # one cause sets them all back.
+                    - alert: InfraredGiteaCorrectionsRepeating
+                      expr: count by (object) (sum by (org, object) (increase(infrared_gitea_corrections_total{job="infrared-operator", platform="[[ $platform ]]"}[3h])) > 3)
+                      for: 15m
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "Infrared's operator keeps setting the Gitea {{ `{{ $labels.object }}` }} back, in {{ `{{ $value }}` }} org(s): more than 3 times in 3 hours in each."
+                        description: >-
+                          By org, ten at most:{{ `{{ range query (printf "sort_by_label(limitk(10, sum by (org) (increase(infrared_gitea_corrections_total{job=\"infrared-operator\", platform=\"[[ $platform ]]\", object=\"%s\"}[3h])) > 3), \"org\")" $labels.object) }} {{ . | label "org" }} {{ . | value }}{{ end }}` }}.
+                          Once is a person's change; again and again, the operator and Gitea disagree, or another writer
+                          changes it back. steps_user is the steps user restricted again or its password set back,
+                          steps_team the team's settings, team_member a member taken off the team or the steps user off
+                          another, team_repository a repository taken off it. The Events GiteaStepsTeamChanged and
+                          GiteaStepsUserChanged on the GitProvider gitea in ir-org-<org> say what each pass set back, and
+                          the operator's log (giteastepsuser) what it read; compare what Gitea answers for the team with
+                          what the operator writes. The alert ends once three hours hold three or fewer.
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown
                       expr: max(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})
