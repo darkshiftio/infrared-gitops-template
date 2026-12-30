@@ -1,5 +1,6 @@
 [[- $on := true ]][[ range .Disabled ]][[ if eq . "victoria-metrics-k8s-stack" ]][[ $on = false ]][[ end ]][[ end ]]
 [[- $platform := default .ClusterName .Telemetry.Platform ]]
+[[- $ownSeries := printf `{platform=~"%s|.*/.*|"}` $platform ]]
 [[- $certManager := true ]][[ range .Disabled ]][[ if eq . "cert-manager" ]][[ $certManager = false ]][[ end ]][[ end ]]
 [[- if $on -]]
 apiVersion: argoproj.io/v1alpha1
@@ -957,6 +958,20 @@ spec:
                       regex: (etcd_request_duration_seconds_bucket|apiserver_watch_events_dispatch_duration_seconds_bucket|apiserver_request_body_size_bytes_bucket|apiserver_storage_list_duration_seconds_bucket|apiserver_watch_list_duration_seconds_bucket|apiserver_watch_cache_read_wait_seconds_bucket|apiserver_watch_cache_initialization_duration_seconds_bucket|apiserver_response_sizes_bucket|apiserver_watch_events_sizes_bucket|apiserver_admission_controller_admission_duration_seconds_bucket)
 [[- end ]]
         defaultRules:
+          # An alert is about this install, and its store may hold the series
+          # of other installs too, which send their telemetry here. vmalert
+          # sends a group's params with each of its queries, and VMSingle holds
+          # every series a query reads to extra_filters, so the chart's rules,
+          # which name no platform, read this install's own. Own is this
+          # install's platform; or none, which most recorded series have; or
+          # one with a slash, the operating system and architecture on the
+          # kubelet's kubernetes_build_info (linux/amd64), which the chart's
+          # KubeVersionMismatch reads. No install's platform has a slash. The
+          # groups below carry the same filter.
+          group:
+            spec:
+              params:
+                extra_filters: ['[[ $ownSeries ]]']
           rules:
             # New series over 24h above three times the active ones. A
             # management cluster's builds and agent steps start thousands of
@@ -1677,6 +1692,8 @@ spec:
             spec:
               groups:
                 - name: infrared-platform
+                  params:
+                    extra_filters: ['[[ $ownSeries ]]']
                   rules:
                     - alert: InfraredAPIDown
                       expr: max(up{job="infrared-api", platform="[[ $platform ]]"}) == 0 or absent(up{job="infrared-api", platform="[[ $platform ]]"})
@@ -2093,6 +2110,8 @@ spec:
             spec:
               groups:
                 - name: infrared-kubernetes
+                  params:
+                    extra_filters: ['[[ $ownSeries ]]']
                   rules:
                     - alert: KubeJobFailed
                       expr: |-
@@ -6000,6 +6019,8 @@ spec:
             spec:
               groups:
                 - name: metrics-backup
+                  params:
+                    extra_filters: ['[[ $ownSeries ]]']
                   rules:
                     - alert: MetricsBackupStale
                       expr: time() - max(kube_cronjob_status_last_successful_time{namespace="monitoring", cronjob="metrics-backup"}) > 24 * 3600

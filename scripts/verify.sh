@@ -282,7 +282,9 @@
 #     root route to the API's platform receiver with the operator's token
 #     mounted, which the org routes merge into, an alert about an org's own
 #     namespace and no Product kept on it, and a builds namespace's
-#     waiting or unready pods routed to none; the VMRule infrared-platform
+#     waiting or unready pods routed to none; every rule group, the chart's and
+#     the template's, on this install's own series alone (params.extra_filters),
+#     and no VMRule outside the stack; the VMRule infrared-platform
 #     (the API, the operator, the store, the conformance runs, and with a URL
 #     the writes), every rule with severity and infrared_platform and none
 #     with infrared_product, the conformance runs' two (a run 30 minutes past
@@ -969,6 +971,21 @@ for v in "${variants[@]}"; do
       ok "$variant: the Alertmanager's root route takes the install's own alerts to the API's platform receiver, the operator's token mounted, one about an org's own namespace and no Product among them, and Watchdog, InfoInhibitor, info alerts about no Product, a builds namespace's waiting or unready pods, a full build cache and a pool empty by design (scrape-proof, cadvisor-spot, zone-apps) to none; TargetDown mutes the same job's scrape errors and vmagent's warn logs, and a Deployment short of replicas its namespace's unready pods"
     else
       bad "$variant: the Alertmanager's root route or its receiver is wrong: $(sel "$vm_app" "$vo.alertmanager | tojson")"
+    fi
+    # Every rule reads this install's own series, whatever its store holds of
+    # other installs (README "An install's own alerts"): vmalert sends a group's
+    # params with each query, and the store holds every selector to
+    # extra_filters. The chart's sync job gives its groups defaultRules.group's
+    # spec, less what a group's own spec sets; each VMRule of the template's says
+    # it on each group, and there is none outside the stack.
+    want_own="{platform=~\"$want_platform|.*/.*|\"}"
+    own_json="$(sel "$vm_app" "$vo | {\"chart\": .defaultRules.group.spec, \"set\": [.defaultRules.groups // {} | .[] | select(.spec | has(\"params\"))], \"own\": [.extraObjects[] | select(.kind == \"VMRule\") | .metadata.name as \$r | .spec.groups[] | {\"rule\": \$r, \"group\": .name, \"params\": .params}]} | tojson")"
+    if jq -e --arg f "$want_own" '.chart == {params: {extra_filters: [$f]}} and .set == [] and ([.own[].rule] | contains(["infrared-platform", "infrared-kubernetes"]))
+          and all(.own[]; .params == {extra_filters: [$f]})' <<<"$own_json" >/dev/null \
+      && [ "$(grep -rl 'kind: VMRule$' "$out")" = "$vm_app" ]; then
+      ok "$variant: every alert and recording rule reads the series of platform $want_platform, of none and of an operating system and architecture, and no other install's: the chart's groups and $(jq -r '[.own[].group] | join(", ")' <<<"$own_json")"
+    else
+      bad "$variant: a rule group reads more than this install's own series ($want_own): $own_json $(grep -rl 'kind: VMRule$' "$out" | tr '\n' ' ')"
     fi
     vmrule_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"VMRule\" and .metadata.name == \"infrared-platform\") | tojson")"
     want_rules="InfraredAPIDown:critical InfraredOperatorDown:critical InfraredOperatorReconcileErrors:warning InfraredMetricsStoreDown:critical"
@@ -5514,9 +5531,10 @@ fi
 # With a telemetry URL and without one, the same Data otherwise (ADR 0069 T8):
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
-# selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 55 lines that go
-# are the label, the thirteen rules' expressions (the two stale conformance
+# selectors, their groups' filter and the store queries of their Slack text) and
+# the writes-failing rule alone. Text first, comments aside: the 58 lines that go
+# are the label, the filter of the chart's groups, of infrared-platform and of
+# infrared-kubernetes, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the five lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
 # InfraredApplicationsNotAtRest's (two and one), the two of
@@ -5533,10 +5551,12 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 55 ] \
-  && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 58 ] \
+  && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
-        | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
+        | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));
+          del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
+          | .defaultRules.group.spec |= own | .extraObjects |= map(if .kind == "VMRule" then .spec.groups |= map(own) else . end)
           | .extraObjects |= map(if .kind == "VMRule" and .metadata.name == "infrared-platform"
               then .spec.groups[0].rules |= (map(select(.alert != "InfraredTelemetryWritesFailing")) | map(.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
                 | map(if .annotations then .annotations |= map_values(gsub("platform=\\\\\"demo-mac\\\\\""; "platform=\\\"demo-pn\\\"")) else . end))

@@ -2038,6 +2038,17 @@ has a route to `infrared-platform` before it; until workspace TODO 1494 it was
 dropped unseen. Before this the chart's default sent everything unrouted to a
 blackhole.
 
+Every rule reads this install's own series alone, the chart's and the
+template's, whatever other installs' series its store holds. vmalert sends a
+rule group's `params` with each of its queries, and VMSingle holds every series a
+query reads to `extra_filters`: this install's platform, none (most recorded
+series), or one with a slash (the kubelet's `kubernetes_build_info` names an
+operating system and architecture there). The chart's groups get it from
+`defaultRules.group.spec.params`; a VMRule of the template's sets it on each of its
+groups, and `scripts/verify.sh` fails without it. A rule that has to read another
+install's series, such as one of the telemetry plane's own, belongs in a VMRule of
+that install's, without the filter.
+
 The rules are the VMRule `monitoring/infrared-platform`, each on this install's
 own platform label (on the plane VMSingle holds every install's series), with
 `severity` and `infrared_platform: "true"` and never `infrared_product`; the
