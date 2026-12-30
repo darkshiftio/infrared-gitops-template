@@ -4260,6 +4260,56 @@ for bad_url in "$argocd_url/" argocd.example.com "$argocd_url/?sso=1" "$argocd_u
   fi
 done
 
+# --- The clusters orgs own on an application controller of their own ---------
+# With ArgoCDOrgClusterMemory (the operator's INFRARED_ARGOCD_ORG_CLUSTER_MEMORY,
+# a quantity), the argocd Application adds one patch, on the vendored
+# StatefulSet argocd-application-controller alone: two replicas that know they
+# are two, each with that memory limit. The infrared Application carries the
+# setting, alone or beside the default project's; nothing else changes.
+"$work/render" -out "$work/org-clusters" -cluster demo -flavor k3s -build-registry "" -argocd-org-cluster-memory 4Gi >/dev/null
+"$work/render" -out "$work/org-clusters-both" -cluster demo -flavor k3s -build-registry "" -argocd-org-cluster-memory 4Gi \
+  -argocd-restrict-default-project >/dev/null
+org_tenancy() { yq -o json -I0 '.spec.sources[0].helm.valuesObject.tenancy' "$work/$1/$infrared_app" | jq -c -S .; }
+[ "$(d3_diff "$work/k3s" "$work/org-clusters")" = "$argocd_rel $infrared_app" ] \
+  && [ "$(org_tenancy org-clusters)" = '{"argoCD":{"orgClusterMemory":"4Gi"}}' ] \
+  && [ "$(org_tenancy org-clusters-both)" = '{"argoCD":{"orgClusterMemory":"4Gi","restrictDefaultProject":true}}' ] \
+  && ok "org-clusters: the argocd and the infrared Application alone change, and the infrared Application carries tenancy.argoCD.orgClusterMemory" \
+  || bad "org-clusters: differs from the plain k3s render in '$(d3_diff "$work/k3s" "$work/org-clusters")', or the infrared Application carries $(org_tenancy org-clusters) and $(org_tenancy org-clusters-both)"
+kubectl kustomize "$work/k3s/components/argocd" >"$work/org-clusters-base.yaml"
+# org_controllers <build>: every object but the application controller's
+# StatefulSet, then that StatefulSet as jq '.' writes it, one a line, sorted.
+org_controllers() { yq -N -o json -I0 . "$1" | jq -S -c "$2" | sort; }
+org_sts='select(.kind == "StatefulSet" and .metadata.name == "argocd-application-controller")'
+org_want="$(org_controllers "$work/org-clusters-base.yaml" "$org_sts"' | .spec.replicas = 2
+  | .spec.template.spec.containers[0].env |= map(if .name == "ARGOCD_CONTROLLER_REPLICAS" then .value = "2" else . end)
+  | .spec.template.spec.containers[0].resources = {limits: {memory: "4Gi"}, requests: {memory: "512Mi"}}')"
+if argocd_build org-clusters demo "$work/org-clusters-built.yaml"; then
+  [ -n "$org_want" ] \
+    && [ "$(org_controllers "$work/org-clusters-built.yaml" "$org_sts | .spec.template.spec.containers[0].env |= sort_by(.name)")" \
+      = "$(jq -S -c '.spec.template.spec.containers[0].env |= sort_by(.name)' <<<"$org_want")" ] \
+    && [ "$(org_controllers "$work/org-clusters-built.yaml" 'select((.kind == "StatefulSet" and .metadata.name == "argocd-application-controller") | not)')" \
+      = "$(org_controllers "$work/org-clusters-base.yaml" 'select((.kind == "StatefulSet" and .metadata.name == "argocd-application-controller") | not)')" ] \
+    && ok "org-clusters: Argo CD runs two application controllers that know they are two, with 4Gi each, and every other object is as it was" \
+    || bad "org-clusters: the built Argo CD differs in more, or less, than the controller's replicas, its ARGOCD_CONTROLLER_REPLICAS and its memory"
+else
+  bad "org-clusters: the patch does not apply: $(head -c 300 "$work/org-clusters-built.yaml.err")"
+fi
+# Beside the fence and the sign-in: one list, the fence's five, this one, the
+# sign-in's two, and all apply in one build.
+yq -p json -o json '. + {"ArgoCDOrgClusterMemory": "4Gi"}' "$work/oidc-argocd-fenced.json" >"$work/org-clusters-all.json"
+"$work/render" -out "$work/org-clusters-all" -cluster demo-of -flavor k3s -build-registry "" -data "$work/org-clusters-all.json" >/dev/null
+oca_app="$work/org-clusters-all/registry/clusters/demo-of/components/argocd.yaml"
+if [ "$(yq -o json -I0 '.spec.source.kustomize.patches | [.[0:5], .[6:8], length]' "$oca_app")" \
+    = "$(yq -o json -I0 '.spec.source.kustomize.patches | [.[0:5], .[5:7], 8]' "$of_app")" ] \
+  && argocd_build org-clusters-all demo-of "$work/org-clusters-all-built.yaml" \
+  && [ "$(yq -N -o json -I0 . "$work/org-clusters-all-built.yaml" | jq -r "$org_sts | .spec.replicas")" = 2 ] \
+  && [ "$(argocd_count "$argocd_open" "$work/org-clusters-all-built.yaml")" = 0 ] \
+  && [ "$(cm_data "$work/org-clusters-all-built.yaml" argocd-rbac-cm)" = "$argocd_rbac_want" ]; then
+  ok "org-clusters-all: beside the fence's five patches and the sign-in's two, all eight apply in one build"
+else
+  bad "org-clusters-all: the argocd Application's patches are not the fence's five, the controllers' and the sign-in's two, or do not apply: $(head -c 300 "$work/org-clusters-all-built.yaml.err" 2>/dev/null)"
+fi
+
 # --- Image pins only at the running operator's chart version (drift row 52) ---
 # The infrared Application pins Infrared's images to the rendering operator's own
 # release. While the gitops repo deploys that chart version the render is the one

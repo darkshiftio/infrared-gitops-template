@@ -113,9 +113,37 @@ spec:
                     operator: DoesNotExist
                   - key: infrared.darkshift.io/zone
                     operator: DoesNotExist
-[[- else if and .OIDC .ArgoCDURL .InfraredHost ]]
+[[- else if or .ArgoCDOrgClusterMemory (and .OIDC .ArgoCDURL .InfraredHost) ]]
     kustomize:
       patches:
+[[- end ]]
+[[- if .ArgoCDOrgClusterMemory ]]
+        # Two application controllers (INFRARED_ARGOCD_ORG_CLUSTER_MEMORY, the
+        # Infrared chart's tenancy.argoCD.orgClusterMemory; README "The clusters
+        # orgs own"): one for this cluster and the platform's workload clusters,
+        # one for the clusters orgs own, each with this memory limit. The
+        # operator names a cluster's in its cluster Secret (shard 0 or 1). The
+        # patch names the StatefulSet and has no target, so an Argo CD bump that
+        # drops it fails the sync rather than patching nothing.
+        - patch: |-
+            apiVersion: apps/v1
+            kind: StatefulSet
+            metadata:
+              name: argocd-application-controller
+            spec:
+              replicas: 2
+              template:
+                spec:
+                  containers:
+                    - name: argocd-application-controller
+                      env:
+                        - name: ARGOCD_CONTROLLER_REPLICAS
+                          value: "2"
+                      resources:
+                        requests:
+                          memory: 512Mi
+                        limits:
+                          memory: [[ .ArgoCDOrgClusterMemory ]]
 [[- end ]]
 [[- if and .OIDC .ArgoCDURL .InfraredHost ]]
         # Argo CD's sign-in through Infrared, the OpenID Connect provider of the

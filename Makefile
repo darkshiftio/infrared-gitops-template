@@ -122,12 +122,15 @@ STORES_SECURITY ?= false
 # TENANT_QUOTAS are the chart's tenancy.tenantPods and tenancy.quotas as one line
 # of JSON with "enabled":true (as INFRARED_TENANT_PODS and INFRARED_TENANT_QUOTAS),
 # empty for none; the three switches as INFRARED_ADMISSION_POLICIES,
-# INFRARED_DENY_LOGGING and INFRARED_ARGOCD_RESTRICT_DEFAULT_PROJECT.
+# INFRARED_DENY_LOGGING and INFRARED_ARGOCD_RESTRICT_DEFAULT_PROJECT; and
+# ARGOCD_ORG_CLUSTER_MEMORY as INFRARED_ARGOCD_ORG_CLUSTER_MEMORY, a quantity
+# such as 4Gi, empty for one application controller.
 TENANT_PODS                     ?=
 TENANT_QUOTAS                   ?=
 ADMISSION_POLICIES              ?= false
 DENY_LOGGING                    ?= false
 ARGOCD_RESTRICT_DEFAULT_PROJECT ?= false
+ARGOCD_ORG_CLUSTER_MEMORY       ?=
 # The caps (workspace TODO 473), which the operator keeps and the infrared
 # Application carries: BUILD_CAPS and TENANT_STORAGE are the chart's
 # tenancy.buildCaps and tenancy.tenantStorage as one line of JSON with
@@ -181,7 +184,7 @@ render:
 		-registry-pulls=$(REGISTRY_PULLS) -stores-security=$(STORES_SECURITY) \
 		-tenant-pods '$(TENANT_PODS)' -tenant-quotas '$(TENANT_QUOTAS)' \
 		-admission-policies=$(ADMISSION_POLICIES) -deny-logging=$(DENY_LOGGING) \
-		-argocd-restrict-default-project=$(ARGOCD_RESTRICT_DEFAULT_PROJECT) \
+		-argocd-restrict-default-project=$(ARGOCD_RESTRICT_DEFAULT_PROJECT) -argocd-org-cluster-memory "$(ARGOCD_ORG_CLUSTER_MEMORY)" \
 		-build-caps '$(BUILD_CAPS)' -tenant-storage '$(TENANT_STORAGE)' -metrics-storage "$(METRICS_STORAGE)" \
 		-media-store "$(MEDIA_STORE)" -stores-org-layout=$(STORES_ORG_LAYOUT) -registry-paused=$(REGISTRY_PAUSED) \
 		-store-paths=$(STORE_PATHS) -stores-migration=$(STORES_MIGRATION)
