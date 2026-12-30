@@ -980,6 +980,9 @@ for v in "${variants[@]}"; do
     # the template and the suite through the chart's tpl. eks-1125-1500, which
     # started at 15:00:12 UTC on 2026-11-25 and stood in its deletion for a
     # day, had the default 90 minutes: the stuck alert fires on it by 17:01.
+    # The two on no pass leave out a suite that is suspended, and they and the
+    # failed run's hold for 15 minutes without the operator's series, which each
+    # of its restarts drops (workspace TODO 1442).
     # Install conformance's suite, installs (infrared-docs-internal ADR 0100),
     # runs every other day: the 36 hours leave it out, and it has its own, a
     # failed last run and no pass in 60 hours. Each of the four carries
@@ -988,9 +991,10 @@ for v in "${variants[@]}"; do
     # carry it and no more: these, the copy of Grype's database's two and the
     # object store's disks' two.
     want_stuck="max by (suite, template) (infrared_conformance_run_overdue_seconds{job=\"infrared-operator\", platform=\"$want_platform\"}) > 1800"
-    want_stale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite!=\"installs\"}) > 36 * 3600"
+    want_due=$'\n'"unless on (suite) infrared_conformance_suspended{job=\"infrared-operator\", platform=\"$want_platform\"} == 1"
+    want_stale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite!=\"installs\"}) > 36 * 3600$want_due"
     want_failed="max by (suite, template) (infrared_conformance_last_result{job=\"infrared-operator\", platform=\"$want_platform\", suite=\"installs\"}) == 0"
-    want_istale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite=\"installs\"}) > 60 * 3600"
+    want_istale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite=\"installs\"}) > 60 * 3600$want_due"
     conformance_rules="$(jq -c '[.spec.groups[0].rules[] | select(.alert | test("^Infrared(ConformanceRunStuck|TemplateConformanceStale|InstallConformanceFailed|InstallConformanceStale)$"))]' <<<"$vmrule_json")"
     stuck_after="$(jq -r '.[0].expr | capture("> (?<s>[0-9]+)$").s // ""' <<<"$conformance_rules" 2>/dev/null || true)"
     if [ "$(jq -r '[.[] | .alert + " " + .expr] | join("\n")' <<<"$conformance_rules")" \
@@ -998,9 +1002,10 @@ for v in "${variants[@]}"; do
       && jq -e 'all(.[]; (has("for") | not) and (.expr | contains("absent") | not) and .labels.infrared_investigate == "false"
           and (.annotations.summary | contains("{{ `{{ $labels.template }}` }}"))
           and (.annotations.description | contains("{{ `{{ $labels.suite }}` }}")))' <<<"$conformance_rules" >/dev/null \
+      && [ "$(jq -c 'map(.keep_firing_for)' <<<"$conformance_rules")" = '[null,"15m","15m","15m"]' ] \
       && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 8' <<<"$vmrule_json" >/dev/null \
       && [ -n "$stuck_after" ] && [ $((12 + 90 * 60 + stuck_after)) -le $((121 * 60)) ]; then
-      ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs, and for installs a failed last run and no pass in 60 hours; each not investigated; a series no run has written alerts nothing"
+      ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs, and for installs a failed last run and no pass in 60 hours, never of a suspended suite; the last three hold 15 minutes without the series; each not investigated; a series no run has written alerts nothing"
     else
       bad "$variant: the conformance runs' alerts are wrong: $conformance_rules"
     fi
@@ -5396,8 +5401,9 @@ fi
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
 # selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 30 lines that go
-# are the label, the twelve rules' expressions, the seven lines of the copy of
+# writes-failing rule alone. Text first, comments aside: the 32 lines that go
+# are the label, the twelve rules' expressions (the two stale conformance
+# alerts' in two lines each), the seven lines of the copy of
 # Grype's database's since and cost that query the store, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
 # expression, one of its description), and the four of its
@@ -5408,7 +5414,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 30 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 32 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"

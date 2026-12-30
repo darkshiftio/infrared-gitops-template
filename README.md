@@ -2031,7 +2031,7 @@ here with a matcher on that namespace, so an alert that matches it never reaches
 the root's receiver. The API opens an Incident there for an alert with
 `infrared_product` alone, so an alert about an org's own namespace
 (`ir-org-<org>`) and no Product, such as one of Infrared's own Jobs for the org,
-has a route to `infrared-platform` before it; until workspace TODO 1488 it was
+has a route to `infrared-platform` before it; until workspace TODO 1494 it was
 dropped unseen. Before this the chart's default sent everything unrouted to a
 blackhole.
 
@@ -2048,7 +2048,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredOperatorReconcileErrors` | the operator's `controller_runtime_reconcile_total{result="error"}` has grown in every 20 minutes of an hour, by controller: one object that keeps failing, which is tried again every 16 minutes and 40 seconds at the longest, is enough (workspace TODO 1348) | warning |
 | `InfraredMetricsStoreDown` | `up` of this install's VMSingle's own scrape (the job `vmsingle-victoria-metrics-k8s-stack`, alone: another VMSingle beside it, such as the home's telemetry store, alerts on its own) is 0 or absent for 3 minutes | critical |
 | `InfraredConformanceRunStuck` | a conformance run still going (Pending, Running or Deleting) is more than 30 minutes past its suite's time limit, counted from its start: the operator's `infrared_conformance_run_overdue_seconds` over 1800, by `suite` and `template`, at once | warning |
-| `InfraredTemplateConformanceStale` | no conformance run of a template its suite names has passed in 36 hours: `time()` less the operator's `infrared_conformance_last_passed_timestamp_seconds` over 36 hours, by `suite` and `template`, at once, for every suite but `installs` | warning |
+| `InfraredTemplateConformanceStale` | no conformance run of a template its suite names has passed in 36 hours: `time()` less the operator's `infrared_conformance_last_passed_timestamp_seconds` over 36 hours, by `suite` and `template`, at once, for every suite but `installs`, and for none that is suspended (the operator's `infrared_conformance_suspended`) | warning |
 | `InfraredInstallConformanceFailed` | the last run of the suite `installs` (install conformance, infrared-docs-internal ADR 0100: an install backed up, its cluster lost, restored onto another) failed: the operator's `infrared_conformance_last_result` is 0, by `suite` and `template`, at once, until a run passes | warning |
 | `InfraredInstallConformanceStale` | no run of the suite `installs` has passed in 60 hours, since it runs every other day: as `InfraredTemplateConformanceStale`, over 60 hours | warning |
 | `InfraredGrypeCopyStale` | the newest copy of Grype's vulnerability database in the install's registry is more than 36 hours old: `time()` less the operator's `infrared_security_evidence_grype_db_built_timestamp_seconds`, in hours, over 36, by `repository`, at once | warning |

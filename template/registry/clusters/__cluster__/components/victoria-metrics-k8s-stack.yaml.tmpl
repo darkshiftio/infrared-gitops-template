@@ -389,7 +389,7 @@ spec:
           # Incidents, none asking anything of a person. The API drops them too.
           # A Product's info alert keeps its org's route: InfraredAgentOutOfMemory,
           # for which the API opens an info Incident on the Product, uninvestigated,
-          # never reached it until workspace TODO 1488.
+          # never reached it until workspace TODO 1494.
           config:
             route:
               receiver: infrared-platform
@@ -483,7 +483,7 @@ spec:
                 # its namespace, and the API opens an Incident there for a
                 # Product's alert alone, so it was dropped unseen: on one
                 # install 54 in a month, 45 of them caches that had failed for
-                # nine days (workspace TODO 1488). It is the install's own, and
+                # nine days (workspace TODO 1494). It is the install's own, and
                 # goes where the rest of those go.
                 - receiver: infrared-platform
                   matchers:
@@ -1637,17 +1637,29 @@ spec:
                       annotations:
                         summary: "A conformance run of {{ `{{ $labels.template }}` }} is more than 30 minutes past its time limit."
                         description: "Suite {{ `{{ $labels.suite }}` }}. The run may still hold a cluster that bills: read its steps and its cluster's deletion on the Clusters page. The alert ends when the run does."
+                    # Stale leaves out a suite that is suspended: no run of it is
+                    # due, so none is late. The operator says so in
+                    # infrared_conformance_suspended, and an operator from before
+                    # that series alerts as it did. Each restart of the operator
+                    # drops its series for a minute, which ended the alert and
+                    # started it anew, 11 times in nine days on one install: it
+                    # keeps firing for 15 minutes without them, and so ends 15
+                    # minutes after a run passes (workspace TODO 1442).
                     - alert: InfraredTemplateConformanceStale
-                      expr: time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]", suite!="installs"}) > 36 * 3600
+                      expr: |-
+                        time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]", suite!="installs"}) > 36 * 3600
+                        unless on (suite) infrared_conformance_suspended{job="infrared-operator", platform="[[ $platform ]]"} == 1
+                      keep_firing_for: 15m
                       labels:
                         severity: warning
                         infrared_platform: "true"
                         infrared_investigate: "false"
                       annotations:
                         summary: "No conformance run of {{ `{{ $labels.template }}` }} has passed in 36 hours."
-                        description: "Suite {{ `{{ $labels.suite }}` }}. Its runs fail, are refused by the monthly cap, are skipped while one still goes, or are suspended: read the suite on the Clusters page. The alert ends when a run passes."
+                        description: "Suite {{ `{{ $labels.suite }}` }}. Its runs fail, are refused by the monthly cap, or are skipped while one still goes: read the suite on the Clusters page. The alert ends when a run passes."
                     - alert: InfraredInstallConformanceFailed
                       expr: max by (suite, template) (infrared_conformance_last_result{job="infrared-operator", platform="[[ $platform ]]", suite="installs"}) == 0
+                      keep_firing_for: 15m
                       labels:
                         severity: warning
                         infrared_platform: "true"
@@ -1656,14 +1668,17 @@ spec:
                         summary: "The last install conformance run of {{ `{{ $labels.template }}` }} failed: backup and restore are not proven on this version."
                         description: "Suite {{ `{{ $labels.suite }}` }}. Read the run's steps, its window and its checks on the Clusters page; whatever step failed, the run deleted both its clusters. The alert ends when a run passes."
                     - alert: InfraredInstallConformanceStale
-                      expr: time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]", suite="installs"}) > 60 * 3600
+                      expr: |-
+                        time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]", suite="installs"}) > 60 * 3600
+                        unless on (suite) infrared_conformance_suspended{job="infrared-operator", platform="[[ $platform ]]"} == 1
+                      keep_firing_for: 15m
                       labels:
                         severity: warning
                         infrared_platform: "true"
                         infrared_investigate: "false"
                       annotations:
                         summary: "No install conformance run of {{ `{{ $labels.template }}` }} has passed in 60 hours."
-                        description: "Suite {{ `{{ $labels.suite }}` }}, which runs every other day. Its runs fail, are refused by the monthly cap, are skipped while one still goes, or are suspended: read the suite on the Clusters page. The alert ends when a run passes."
+                        description: "Suite {{ `{{ $labels.suite }}` }}, which runs every other day. Its runs fail, are refused by the monthly cap, or are skipped while one still goes: read the suite on the Clusters page. The alert ends when a run passes."
                     # The copy of Grype's vulnerability database (workspace TODO
                     # 1117; README "An install's own alerts"): evidence Jobs and
                     # rescans import it only while it is at most 36 hours old,
