@@ -112,8 +112,9 @@ spec:
               - key: infrared.darkshift.io/zone
                 operator: Exists
 ---
-[[- if .VisitorLimit.Header ]]
-# How often one visitor may ask, as on the management cluster's edge.
+# No request timeout at the edge, as on the management cluster's. Envoy's own
+# default is 15 seconds a request, which would cut a zone's long answer: a slow
+# page, a big download, a stream.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
 metadata:
@@ -124,6 +125,10 @@ spec:
     - group: gateway.networking.k8s.io
       kind: Gateway
       name: edge
+  timeout:
+    http:
+      requestTimeout: 0s
+[[- if .VisitorLimit.Header ]]
   # One visitor's requests a minute to one route, in each Envoy: past it Envoy
   # answers 429 until the minute has let some back in. A visitor is the address in
   # [[ .VisitorLimit.Header ]]; a request without that header is not counted.
@@ -173,8 +178,8 @@ spec:
         body:
           type: Inline
           inline: Too many requests. Try again in a minute.
----
 [[- end ]]
+---
 # The header only the sign-in check may set on a visit, as on the management
 # cluster's edge: before routing, on every listener, a zone's ListenerSet
 # included, Envoy drops the X-Infrared-Checked a client sent. The check puts it

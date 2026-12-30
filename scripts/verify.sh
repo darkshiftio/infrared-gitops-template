@@ -99,6 +99,8 @@
 #     variant has a limit, that second policy or an order of filters; and
 #     hack/render refuses it without a gateway edge, on the private edge, and
 #     with a header, a figure or an expression the edge could not take
+#   - a workload cluster's own edge has no request timeout either, with the
+#     limit and without
 #   - a tunnel beside the nodes' own ports (TunnelMode beside,
 #     infrared-docs-internal ADR 0090, workspace TODO 745): the edge renders
 #     as without a tunnel (host ports, the Origin CA, external-dns, the origin
@@ -4885,12 +4887,23 @@ for c in "tunnel-split demo-lt none" "tunnel-split demo-lz zones"; do
 done
 zone_policy="$(one_doc "$work/limit-on-zones/components/zone-edge/gateway.yaml" BackendTrafficPolicy edge)"
 [ "$(of "$zone_policy" '.spec.rateLimit.local.rules[0].limit.requests')" = 1200 ] \
-  && [ "$(of "$zone_policy" '.spec | keys | join(",")')" = targetRefs,rateLimit,responseOverride ] \
+  && [ "$(of "$zone_policy" '.spec | keys | join(",")')" = targetRefs,timeout,rateLimit,responseOverride ] \
   && [ "$(line "$work/limit-on-zones/components/zone-edge/gateway.yaml" 'select(.kind == "EnvoyProxy") | .spec.filterOrder[] | .name + "<" + .before')" \
     = "envoy.filters.http.local_ratelimit<envoy.filters.http.ext_authz" ] \
-  && [ -z "$(sel "$work/limit-off-zones/components/zone-edge/gateway.yaml" 'select(.kind == "BackendTrafficPolicy") | .metadata.name')" ] \
-  && ok "a workload cluster's own edge: the zones' figure, counted before the sign-in check, and neither without the limit" \
+  && ok "a workload cluster's own edge: the zones' figure, counted before the sign-in check" \
   || bad "a workload cluster's own edge: its limit is wrong: $zone_policy"
+# The request timeout, 15 seconds in Envoy where nobody names one, is off there
+# with the limit and without, as on the management cluster's edge.
+for on in off on; do
+  f="$work/limit-$on-zones/components/zone-edge/gateway.yaml"
+  [ "$(sel "$f" 'select(.kind == "BackendTrafficPolicy") | .metadata.name + " " + .spec.timeout.http.requestTimeout')" = "edge 0s" ] \
+    && ok "a workload cluster's own edge, the limit $on: no request timeout" \
+    || bad "a workload cluster's own edge, the limit $on: its request timeout is '$(sel "$f" 'select(.kind == "BackendTrafficPolicy") | .spec.timeout')'"
+done
+[ "$(of "$(one_doc "$work/limit-off-zones/components/zone-edge/gateway.yaml" BackendTrafficPolicy edge)" '.spec | keys | join(",")')" = targetRefs,timeout ] \
+  && [ -z "$(sel "$work/limit-off-zones/components/zone-edge/gateway.yaml" 'select(.kind == "EnvoyProxy") | .spec.filterOrder[]?')" ] \
+  && ok "a workload cluster's own edge without the limit: the timeout alone, and no order of filters" \
+  || bad "a workload cluster's own edge without the limit: something of it is there"
 i=0
 while IFS= read -r refused; do
   i=$((i + 1))
