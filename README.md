@@ -413,7 +413,7 @@ pull secret, existing Secrets, build registry, and the install's settings in
 | 18 | `stores-restore` (Stores and a backup bucket, while a restore is in progress) | `components/stores-restore`: the buckets' copy back, once the restore has brought Postgres's records back | rclone 1.76.1, by digest |
 | 19 | `stores-credentials` (Stores, with Registry or the backups' recipients) | `components/stores-credentials`: ClusterSecretStore `infrared-stores` | — |
 | 20 | `zot` (Stores and Registry) | https://zotregistry.dev/helm-charts `zot` + `components/zot` | chart 0.1.125 (Zot v2.1.24, by digest) |
-| 20 | `substrate-crds` (Stores, Registry and SubstrateCapable) | `components/substrate-crds`, vendored from Agent Substrate | v1.0.0 (`b34fbee`, see "Agent Substrate") |
+| 20 | `substrate-crds` (Stores, Registry and SubstrateCapable) | `components/substrate-crds`, vendored from Agent Substrate | v1.1.0 (`16a64bf`, see "Agent Substrate") |
 | 21 | `substrate-podcert` (the same) | `components/substrate-podcert` | the same, upstream's images by digest |
 | 22 | `substrate` (the same) | `components/substrate` | the same, upstream's images by digest |
 | 23 | `substrate-actors` (the same) | `components/substrate-actors` | the same |
@@ -1461,14 +1461,14 @@ on kind (P2).
 ### Agent Substrate
 
 With `.Stores`, `.Registry` and `.SubstrateCapable` together the template runs
-Agent Substrate 1.0, the agent runtime: actors in gVisor sandboxes on warm
+Agent Substrate 1.1, the agent runtime: actors in gVisor sandboxes on warm
 worker pods, suspended to SeaweedFS and resumed on demand. Four Applications,
 each labelled `infrared.darkshift.io/layer: agent-runtime`, in the waves 20 to
 23:
 
 | Wave | Application | What |
 |---|---|---|
-| 20 | `substrate-crds` | WorkerPool, SandboxConfig and CSIDriverConfig at `ate.dev/v1`, and the ValidatingAdmissionPolicy every SandboxConfig passes. A PreSync hook first retires any of them still at `ate.dev/v1alpha1` (below). No resources finalizer: removing it leaves them. It makes `ate-system` when it is missing, for its hook, and leaves the namespace's labels to `substrate`. |
+| 20 | `substrate-crds` | WorkerPool and SandboxConfig at `ate.dev/v1`, and the ValidatingAdmissionPolicy every SandboxConfig passes. A PreSync hook first retires any CRD of Substrate's still at `ate.dev/v1alpha1` (below). No resources finalizer: removing it leaves them. It makes `ate-system` when it is missing, for its hook, and leaves the namespace's labels to `substrate`. |
 | 21 | `substrate-podcert` | The pod-certificate controller, in `podcertificate-controller-system` (Pod Security baseline): it signs each component's short-lived certificate through the cluster's `certificates.k8s.io/v1beta1` and publishes their trust bundles. A PreSync hook makes its three CAs. |
 | 22 | `substrate` | The control plane, in `ate-system` (privileged): the API (two replicas) with its `objectstore-plugin` sidecar, the identity provider `ate-idp-server` (two replicas), the controller, atelet with its sidecar on every node but those with a taint it does not tolerate (it tolerates `ate.dev/sandboxClass` and GKE's `cloud.google.com/compute-class`), the router and the egress gateway, and the NetworkPolicies on the API and the router. A PreSync hook makes the actor-identity and egress CA pools, writes the API's authentication settings and waits for what the control plane needs; a Sync hook makes the Postgres grants before the API starts. |
 | 23 | `substrate-actors` | The namespace of the platform's worker pools, `ate-workers` (privileged), with its wait. No WorkerPool runs there yet: the agents' pool comes with its own setting. |
@@ -1495,39 +1495,29 @@ that would inject one is refused.
 |---|---|
 | Records | The database `substrate_v1` on the platform's Postgres (`components/postgres/substrate-v1.yaml`), schema `substrate`, made as upstream's Postgres guide asks of a database an install provides: the NOLOGIN role `substrate_v1_owner` owns the database and the schema and runs the migrations, the NOLOGIN role `substrate_v1_readwrite` runs every other query, and a login in each, `substrate_v1_owner_user` and `substrate_v1_readwrite_user` (NOINHERIT: the API takes the role with `SET ROLE`), whose passwords are `stores/postgres-substrate-v1-owner-user` and `-readwrite-user`. The two DSNs (`sslmode=require`) and the schema are the Secret `ate-system/ate-api-server-secret-envvars`, made by an ExternalSecret through `infrared-stores`; the roles, the issuer and the snapshot location the ConfigMap `ate-api-server-envvars`. The hook `substrate-grants` makes the grants. The database `substrate` and the role `substrate`, which Substrate before 1.0 used, stay, untouched and unused. The operator's backup still dumps `substrate`, not yet `substrate_v1`. |
 | Snapshots | One cluster-wide location, `s3://ate-snapshots/v1` (`--snapshot-location`): an atespace's snapshots go under `v1/atespaces/<atespace>/`. No template names a location of its own, which at 1.0 is a preview feature (`PerTemplateSnapshotLocation`), not turned on. The `objectstore-plugin` sidecars of the API and atelet read and write it as the S3 identity `ate-snapshots-v1` (Read, Write, List and Tagging on the bucket `ate-snapshots`; `stores/seaweedfs-s3-ate-snapshots-v1`, copied to `ate-system/ate-s3-credentials-v1` through `infrared-stores`), path-style at `http://seaweedfs-s3.stores.svc:8333`; the API itself and atelet refuse to start with any storage setting. The identity `ate-snapshots` and every object from before 1.0 stay, unused. |
-| Substrate's images | upstream's, `ghcr.io/agent-substrate/substrate`, by tag and digest; with `.SubstrateRegistry`, that registry path instead, by the same tags and digests: the kustomizations of `substrate` and `substrate-podcert` rename them (kustomize `images`), so that path must hold each of them before an install moves to new pins. On GKE the nodes pull from Artifact Registry as their own service account. With an `.ImagePullSecret`, the store `infrared-platform` copies that Secret into `podcertificate-controller-system`, `ate-system` and `ate-workers`, and every Substrate pod pulls with it. atelet fetches gVisor from Google's public bucket, by the version and checksum `gvisor-default` names: 20261207.3 on amd64 (`v9-amd64`), for its security fixes, which upstream took as its default in v1.1.0; every earlier version is `Disabled`. On arm64 it stays 20261102.0 until Substrate 1.1, since 1.0 does not know four processor features the newer one prints and a Mac's workers would not start. A change of version restarts no worker: a running actor keeps the version it started on, and the next starts on the new one. |
+| Substrate's images | upstream's, `ghcr.io/agent-substrate/substrate`, by tag and digest; with `.SubstrateRegistry`, that registry path instead, by the same tags and digests: the kustomizations of `substrate` and `substrate-podcert` rename them (kustomize `images`), so that path must hold each of them before an install moves to new pins. On GKE the nodes pull from Artifact Registry as their own service account. With an `.ImagePullSecret`, the store `infrared-platform` copies that Secret into `podcertificate-controller-system`, `ate-system` and `ate-workers`, and every Substrate pod pulls with it. atelet fetches gVisor from Google's public bucket, by the version and checksum upstream's `gvisor-default` names; every version before 20261207.3 is `Disabled`, for that release's security fixes. A change of version restarts no worker: a running actor keeps the version it started on, and the next starts on the new one. |
 | Actor images | atelet pulls them itself. On `.Cloud` `gcp` (GKE's nodes) it uses the node's own image credential provider, upstream's GKE host paths and flags, so it pulls as the node's service account, from Artifact Registry say; elsewhere those flags and host paths go and it pulls anonymously. With `--localhost-registry-replacement=<Registry>` an image named on `localhost` (or a loopback address) is pulled from the registry inside the cluster instead, over plain HTTP. Its image cache is `/var/lib/ate/image-cache-v1` (`--image-cache-dir`): atelet 1.0 refuses the cache an install before it left at `/var/lib/ate/image-cache` (layout version 1, where 1.0 reads 3) and does not start, so that one is left as it is. |
 | Callers | The API's one bootstrap owner, always a global owner (`--authz-bootstrap-owners`), is Infrared's operator: `system:serviceaccount:<.InfraredNamespace>:infrared-operator`, the chart's operator ServiceAccount, as its token names it. No access policy is written here. The router serves TLS alone, the Service's port 443 (to 8443, HTTPS) and 8444 (CONNECT over TLS), and admits only a client whose pod certificate from the pod-identity signer carries a SPIFFE ID on its allowlist (`--ingress-allowed-spiffe-ids`): `spiffe://cluster.local/ns/<.InfraredNamespace>/sa/infrared-operator`, the operator's, once the chart projects it one. A request names its actor in the header `ate-target-actor: <atespace>/<actor>` and reaches the actor's port 80; another port is a `CONNECT` to `<host>:<port>` on 8444. |
 | Actors' identity | `ate-idp-server`, the Service `idp` (`https://idp.ate-system.svc`), serves the keys of `actor-id-jwt-pool-v1`, which the API signs actors' JWTs with as that issuer. |
-| Egress | One gateway; an actor reaches only what its EgressPolicy names. For an `https` rule it terminates TLS with a certificate it mints per server name from `egress-mitm-ca-pool`; the controller publishes that CA's root as the ClusterTrustBundle `egress-mitm.ate.dev:mitm:primary-bundle`, which an actor trusts through a `systemInfo` volume's `trustBundle` naming `egress-mitm.ate.dev` (with `system-roots.ate.dev` for everything else). It never dials loopback, link-local or the clouds' metadata servers, by name or by address, whatever a policy names, `*` included: 403 `egress gateway does not connect to loopback, link-local or metadata addresses`. That refusal is upstream v1.0.1's, taken alone (below). It does not refuse a private address: a rule for `*` still opens its port on Services and pods. |
+| Egress | One gateway; an actor reaches only what its EgressPolicy names. For an `https` rule it terminates TLS with a certificate it mints per server name from `egress-mitm-ca-pool`; the controller publishes that CA's root as the ClusterTrustBundle `egress-mitm.ate.dev:mitm:primary-bundle`, which an actor trusts through a `systemInfo` volume's `trustBundle` naming `egress-mitm.ate.dev` (with `system-roots.ate.dev` for everything else). It never dials loopback, link-local or the clouds' metadata servers, by name or by address, whatever a policy names, `*` included: 403 `egress gateway does not connect to loopback, link-local or metadata addresses`. It does not refuse a private address: a rule for `*` still opens its port on Services and pods. |
 
 A fix upstream ships in a later patch release as settings alone can be taken
 before the release: `.fixes` in `scripts/substrate-images.json` names the
 upstream file, that release's tag and its commit, and the vendoring takes that
 one file from there, refusing one that differs from the pinned release's in
-anything but its ConfigMaps. One is taken now: `atenet-egress.yaml` from
-v1.0.1, because at v1.0.0 a policy's `*` let an actor reach the metadata server
-of the gateway's node by a name that resolves to it. The gateway's pod carries
-its settings' checksum (`infrared.darkshift.io/egress-settings`), so a change to
+anything but its ConfigMaps. None is taken now. The gateway's pod carries its
+settings' checksum (`infrared.darkshift.io/egress-settings`), so a change to
 them starts a new gateway beside the old one, which closes the connections it
-still holds as it stops. A move to a release that holds the fix takes the entry
-out. Whether a running gateway refuses them, read from its own Envoy (`14 of 14`
-with the fix, `0 of 14` without; the dump lists each of the seven ways out
-twice):
-
-```bash
-kubectl --context <cluster> -n ate-system port-forward deploy/atenet-egress 15011:15000   # in one terminal
-curl -s http://127.0.0.1:15011/config_dump | jq -r '[.. | .dns_cache_config? | select(.)
-  | [.resolved_address_filter.ranges[]?.address_prefix] | any(. == "169.254.0.0")]
-  | "\(map(select(.)) | length) of \(length)"'
-```
+still holds as it stops. Since 1.1 its Envoy no longer shows its settings
+(`/config_dump` answers 403), so the checksum on the running pod says which it
+started with.
 
 The hooks do what Substrate's installer (`ate-setup`) does by hand, and each is
 safe to run again:
 
 | Hook | What it does |
 |---|---|
-| `substrate-crds-retire` (PreSync, in `substrate-crds`) | Deletes each of Substrate's three CRDs that exists and does not serve `ate.dev/v1`, with every object of its kind, and waits until it is gone; the sync then applies the v1 CRDs. A CRD that serves v1 it leaves alone, so it acts once, on an install before Substrate 1.0, whose WorkerPool, SandboxConfig and workers it deletes: forward only. |
+| `substrate-crds-retire` (PreSync, in `substrate-crds`) | Deletes each of the three CRDs of Substrate before 1.0 that exists and does not serve `ate.dev/v1`, with every object of its kind, and waits until it is gone; the sync then applies the v1 CRDs. A CRD that serves v1 it leaves alone, so it acts once, on an install before Substrate 1.0, whose WorkerPool, SandboxConfig and workers it deletes: forward only. |
 | `substrate-podcert-prepare` (PreSync) | The CA pools `service-dns-ca-pool`, `pod-identity-ca-pool` and `postgres-ca-pool` in `podcertificate-controller-system`, made once. The third signs only the bundled Postgres's logins, which this install never asks for, but the controller does not start without it. |
 | `substrate-prepare` (PreSync) | The pools `actor-id-jwt-pool-v1` (ES256), `actor-id-ca-pool-v1` (an ECDSA P-256 CA), `actor-id-ca-certs-v1` (its root alone) and `egress-mitm-ca-pool` (an ECDSA P-256 CA), made once; the ConfigMap `ate-api-authentication`, strictly parsed at 1.0: one JWT provider, the cluster's ServiceAccount tokens for the audience `api.ate-system.svc`, the issuer read from the cluster's discovery document; then waits for Substrate's CRDs at `ate.dev/v1`, the three trust bundles, the Postgres, SeaweedFS's S3 gateway and the stores. |
 | `substrate-grants` (Sync, wave -1) | After the DSNs (wave -2) and before the API (wave 0): signs in as `substrate_v1_owner_user`, takes `substrate_v1_owner`, and closes the schema `substrate` to PUBLIC, opens it to `substrate_v1_readwrite`, and gives that role the owner's default privileges on tables, sequences, routines and types, and the same on what exists. It waits first for CloudNativePG to make the login, the database and the schema. |
@@ -1590,6 +1580,19 @@ old S3 keys (`ate-system/ate-s3-credentials`) and of the pull secret in
 actors and access policies at 1.0 are records in `substrate_v1` and start
 empty. Before an install with `.SubstrateRegistry` moves, copy each image of
 the new pins there by digest.
+
+**An install at Substrate 1.0 moves to 1.1 with its pin, while no step runs.**
+Upstream's order is the pod-certificate controller, atelet, the workers, the
+API (whose first new pod moves `substrate_v1`'s schema, forward only), the CRDs
+with the controller, then the gateways. Argo CD moves the four Applications at
+once, so for some minutes parts meet that upstream does not support together: a
+worker newer than its atelet, an API newer than a worker. A step started then
+can fail and run again. So before the pin moves: copy each image of the new
+pins where `.SubstrateRegistry` is set, copy the database `substrate_v1` (the
+operator's backup leaves it out), and wait until no step runs. The agents'
+workers restart up to twice, since 1.1 changes their pod too, and Argo CD prunes the
+CRD CSIDriverConfig, which 1.1 no longer has. The way back is the earlier pin:
+1.0 reads the moved schema, and nothing older does.
 
 Three checks run against a cluster, never from CI, from the place the policy
 admits:
