@@ -2046,7 +2046,9 @@ spec:
                     # two more for reads that fail: several that wait a little one
                     # after the other, as in a restore, are no alert. All that did
                     # wait ten are one. An image from another registry is a matter
-                    # for whoever chose it.
+                    # for whoever chose it. A wrong image name in an app brings
+                    # it about as well, and the description says what to do, so a
+                    # person reads it and no investigation starts.
                     - alert: InfraredImageNotPulled
                       expr: |-
                         count(count_over_time((
@@ -2057,15 +2059,18 @@ spec:
                       labels:
                         severity: warning
                         infrared_platform: "true"
+                        infrared_investigate: "false"
+                        infrared_slack: "true"
                       annotations:
                         summary: "{{ `{{ $value }}` }} container(s) have waited ten minutes for an image from this install's own registry."
                         description: >-
                           Ten at most:{{ `{{ range query "sort_by_label(limitk(10, count_over_time((max by (cluster, namespace, pod, container) (kube_pod_container_status_waiting_reason{platform=\"[[ $platform ]]\", reason=~\"ImagePullBackOff|ErrImagePull\"} == 1) and on (cluster, namespace, pod, container) kube_pod_container_info{platform=\"[[ $platform ]]\", image_spec=~\"[[ replace "." "[.]" .Registry ]]/.+\"})[12m:1m]) >= 10), \"cluster\", \"namespace\", \"pod\")" }} {{ . | label "cluster" }}/{{ . | label "namespace" }}/{{ . | label "pod" }} ({{ . | label "container" }}){{ end }}` }}.
-                          The install holds the image and the credential that reads it, so the fault is the install's and not
-                          the app's. The pod's events say what the registry answered. No credential: a pod takes its
+                          The pod's events say what the registry answered. No credential: the install's fault. A pod takes its
                           namespace's when it is made, so one made before the credential never gets it, and its owner makes
-                          another once it is deleted. No such image: look for it in the registry. No answer: look at the
-                          registry, and at the way to it from that cluster's nodes.
+                          another once it is deleted. No such image: the app names one that was never pushed, or the install
+                          lost it: look for it in the registry. No answer: look at the registry, and at the way to it from that
+                          cluster's nodes.
+                        resolved: "No container waits any more for an image from this install's own registry."
 [[- end ]]
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown

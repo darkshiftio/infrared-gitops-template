@@ -2163,8 +2163,11 @@ never fires.
 
 `InfraredImageNotPulled` is for an image the install holds and a pod does not
 get. The registry inside the cluster is the install's, and so is the credential
-that reads it, so a container that waits for an image from there waits for the
-install, whoever's app it is. A few minutes are normal, while the registry
+that reads it, so a container that waits for an image from there mostly waits for
+the install, whoever's app it is. An app that names an image nobody pushed waits
+too, and its `description` says how to tell them apart: so it carries
+`infrared_investigate: "false"` and `infrared_slack: "true"`, a person reads it, and
+no investigation starts. A few minutes are normal, while the registry
 starts or a credential arrives; ten are not. The ten are counted for each
 container by itself, out of the last twelve since a read may fail, so several
 that wait a little one after the other fire nothing. The kubelet gives its two
@@ -2238,7 +2241,8 @@ the API's platform receiver as before. Two routes follow the receiver `none`'s:
 the first to the receiver `slack`, with `continue` and a `repeat_interval` of
 24h, the second to `infrared-platform` again, since a route that matches takes
 the alert from the root's receiver even with `continue`. The alerts on the copy
-of Grype's database and on a refused model key carry the label.
+of Grype's database, on a refused model key and on an image that is not pulled
+carry the label.
 
 The receiver `slack` reads the webhook's URL from
 `/etc/vm/secrets/infrared-alerts-slack/url` at each message (`api_url_file`),

@@ -1046,7 +1046,7 @@ for v in "${variants[@]}"; do
           and (.annotations.summary | contains("{{ `{{ $labels.template }}` }}"))
           and (.annotations.description | contains("{{ `{{ $labels.suite }}` }}")))' <<<"$conformance_rules" >/dev/null \
       && [ "$(jq -c 'map(.keep_firing_for)' <<<"$conformance_rules")" = '[null,"15m","15m","15m"]' ] \
-      && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 9' <<<"$vmrule_json" >/dev/null \
+      && [ "$(jq '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length' <<<"$vmrule_json")" = "$([ -n "$own_registry" ] && echo 10 || echo 9)" ] \
       && [ -n "$stuck_after" ] && [ $((12 + 90 * 60 + stuck_after)) -le $((121 * 60)) ]; then
       ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs, and for installs a failed last run and no pass in 60 hours, never of a suspended suite; the last three hold 15 minutes without the series; each not investigated; a series no run has written alerts nothing"
     else
@@ -1176,8 +1176,8 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       if [ "$(jq -r '.expr' <<<"$pulled_rule")" = "$want_pulled" ] \
         && jq -e 'def flat: gsub("\\s+"; " ") | gsub("\\( "; "(") | gsub(" \\)"; ")");
             (.expr | flat | ltrimstr("count(") | rtrimstr(")")) as $counted
-            | (has("for") | not) and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true"}
-            and (.annotations | keys) == ["description", "summary"] and (.annotations.summary | startswith("{{ `{{ $value }}` }} container(s) "))
+            | (has("for") | not) and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true", infrared_investigate: "false", infrared_slack: "true"}
+            and (.annotations | keys) == ["description", "resolved", "summary"] and (.annotations.summary | startswith("{{ `{{ $value }}` }} container(s) "))
             and (.annotations.description | gsub("\\\\\""; "\"") | flat | contains("limitk(10, " + $counted + ")"))' <<<"$pulled_rule" >/dev/null; then
         ok "$variant: a container that has waited ten minutes for an image from the install's own registry, $own_registry, is an alert on platform $want_platform, all of them one"
       else
