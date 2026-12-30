@@ -87,6 +87,18 @@
 #   - every gateway edge's ClientTrafficPolicy edge strips a client's
 #     X-Infrared-Checked before routing, on every listener, and its wait asks
 #     for the kind's CRD
+#   - how often one visitor may ask (VisitorLimit), behind a tunnel with
+#     Infrared's own name on the edge, and counted alone with that name kept
+#     off: the BackendTrafficPolicy edge keeps no request timeout and holds
+#     each value of the header to the zones' figure a minute, the addresses
+#     in Spare left out; edge-infrared holds the listener infrared-https to
+#     Infrared's figure, only where the edge serves that name; Envoy's own 429
+#     is put in words and an app's is not; Envoy counts before the sign-in
+#     check; the field changes only the edge's gateway and the README, and
+#     with ZoneEdges the zone edge's gateway too; without it no gateway
+#     variant has a limit, that second policy or an order of filters; and
+#     hack/render refuses it without a gateway edge, on the private edge, and
+#     with a header, a figure or an expression the edge could not take
 #   - a tunnel beside the nodes' own ports (TunnelMode beside,
 #     infrared-docs-internal ADR 0090, workspace TODO 745): the edge renders
 #     as without a tunnel (host ports, the Origin CA, external-dns, the origin
@@ -532,6 +544,13 @@ yq -p json -o json '. + {"PrivateEdge": true}' "$work/gateway.json" >"$work/edge
 yq -p json -o json '. + {"PrivateEdge": true}' "$work/gateway-split.json" >"$work/edge-private-split.json"
 yq -p json -o json '. + {"PrivateEdge": true}' "$work/private.json" >"$work/edge-private-signin.json"
 yq -p json -o json '. + {"PrivateEdge": true}' "$work/gateway-proof.json" >"$work/edge-private-proof.json"
+# How often one visitor may ask, as the operator hands it: behind the tunnel,
+# with addresses that are never counted; and counted alone, with Infrared's name
+# kept off the edge.
+visitor_limit='{"Header": "CF-Connecting-IP", "Infrared": 600, "Zones": 1200, "Spare": "192[.]0[.]2[.][0-9]+|203[.]0[.]113[.]7"}'
+yq -p json -o json '. + {"VisitorLimit": '"$visitor_limit"'}' "$work/tunnel-proof.json" >"$work/tunnel-limit.json"
+yq -p json -o json '. + {"VisitorLimit": {"Header": "X-Real-IP", "Infrared": 600, "Zones": 300, "Count": true}}' \
+  "$work/beside-private.json" >"$work/private-count.json"
 
 # The stores variant: the gateway's Data plus the platform's own stores, on
 # Linode, with Infisical left out, the stores backed up outside, and Gitea as
@@ -689,6 +708,8 @@ variants=(
   "edge-private-split demo-es k3s - -data $work/edge-private-split.json"
   "edge-private-signin demo-ei k3s - -data $work/edge-private-signin.json"
   "edge-private-proof demo-eo k3s - -data $work/edge-private-proof.json"
+  "tunnel-limit demo-tl k3s - -data $work/tunnel-limit.json"
+  "private-count demo-pc k3s - -data $work/private-count.json"
   "stores demo-st k3s - -data $work/stores.json"
   "stores-plain demo-sp k3s - -stores"
   "stores-backup demo-sb k3s - -stores -backup {\"bucket\":\"$backup_bucket\"}"
@@ -1086,7 +1107,7 @@ for v in "${variants[@]}"; do
   edge="$(sed -n -E 's/.*-edge ([^ ]+).*/\1/p' <<<"${extra:-}")"
   stores=false cloud="" backup="" endpoint="" region="" provider="" domain="" host="" token_key="" disabled="[]"
   tunnel_id="" tunnel_key="" custom=false proof="" tunnel_mode="" publish=false private=false tunnel_hosts="" tunnel_hosts_json="[]"
-  edge_private=false
+  edge_private=false limit=null
   forge="$(sed -n -E 's/.*-forge ([^ ]+).*/\1/p' <<<"${extra:-}")"
   grep -qw -- -stores <<<"${extra:-}" && stores=true
   capable=false
@@ -1117,6 +1138,7 @@ for v in "${variants[@]}"; do
     publish="$(jq -r '.TunnelPublish // false' "$data_file")"
     private="$(jq -r '.SignInPrivate // false' "$data_file")"
     edge_private="$(jq -r '.PrivateEdge // false' "$data_file")"
+    limit="$(jq -c '.VisitorLimit // null' "$data_file")"
     tunnel_hosts="$(jq -r '(.TunnelHostnames // []) | join(" ")' "$data_file")"
     tunnel_hosts_json="$(jq -c '.TunnelHostnames // []' "$data_file")"
     disabled="$(yq -p json -o json -I0 '.Disabled // []' "$data_file")"
@@ -1873,6 +1895,33 @@ for v in "${variants[@]}"; do
       && grep -qw -- clienttrafficpolicies.gateway.envoyproxy.io <<<"$proof_waits" \
       && ok "$variant: the edge drops a client's own X-Infrared-Checked${proof:+ and X-Infrared-Edge-Proof} before routing" \
       || bad "$variant: the ClientTrafficPolicy edge, or the wait for its kind, is wrong"
+    # How often one visitor may ask (VisitorLimit): the Gateway's policy with the
+    # zones' figure, Infrared's own listener with its own, each beside the
+    # request timeout, and Envoy counting before the sign-in check. Without
+    # it, the Gateway's policy holds the timeout alone and there is no other.
+    limits_got="$(jq -cS '{edge: (map(select(.kind == "BackendTrafficPolicy")) | map({key: .metadata.name, value: .spec}) | from_entries),
+        order: (map(select(.kind == "EnvoyProxy"))[0].spec.filterOrder)}' <<<"$(yq -o json -I0 '.' "$e" | jq -cs 'map(select(. != null))')")"
+    limits_want="$(jq -ncS --argjson limit "$limit" --arg ihost "$ihost" '
+      def target(l): {group: "gateway.networking.k8s.io", kind: "Gateway", name: "edge"} + (if l == "" then {} else {sectionName: l} end);
+      def policy(l; n): {targetRefs: [target(l)], timeout: {http: {requestTimeout: "0s"}}} + (if $limit == null then {} else {
+        rateLimit: {local: {rules: [{
+          clientSelectors: [{headers: ([{name: $limit.Header, type: "Distinct", invert: false}]
+            + (if ($limit.Spare // "") == "" then [] else [{name: $limit.Header, type: "RegularExpression", value: $limit.Spare, invert: true}] end))}],
+          limit: {requests: n, unit: "Minute"}, shadowMode: ($limit.Count // false), xRateLimitHeaders: "Off"}]}},
+        responseOverride: [{
+          match: {statusCodes: [{type: "Value", value: 429}], responseHeaders: [
+            {name: "content-type", value: {type: "Exact", value: "text/plain"}},
+            {name: "content-length", value: {type: "Exact", value: "18"}}]},
+          response: {contentType: "text/plain; charset=utf-8", header: {set: [{name: "Retry-After", value: "60"}]},
+            body: {type: "Inline", inline: "Too many requests. Try again in a minute."}}}]} end);
+      {edge: ({edge: policy(""; $limit.Zones)}
+          + (if $limit == null or $ihost == "" then {} else {"edge-infrared": policy("infrared-https"; $limit.Infrared)} end)),
+        order: (if $limit == null then null else [{name: "envoy.filters.http.local_ratelimit", before: "envoy.filters.http.ext_authz"}] end)}')"
+    limit_said="no limit on how often a visitor may ask"
+    [ "$limit" = null ] || limit_said="one visitor may make $(jq -r '.Zones' <<<"$limit") requests a minute to a zone${ihost:+ and $(jq -r '.Infrared' <<<"$limit") to Infrared}, counted before the sign-in check"
+    [ "$limits_got" = "$limits_want" ] \
+      && ok "$variant: $limit_said" \
+      || bad "$variant: the edge's BackendTrafficPolicies or Envoy's order of filters are $limits_got, want $limits_want"
     if [ "$tunnel" = true ]; then
       check_cloudflared "$e" "$variant" "$tunnel_id" "${tunnel_key:-cloudflare-tunnel-credentials}" "$ihost" "$domain" "$tunnel_hosts"
       # The wait: the CRDs the edge uses behind a tunnel, never the origin issuer's.
@@ -4793,6 +4842,58 @@ for refused in "-edge-proof-secret $proof_secret" \
     ok "hack/render $refused: refused"
   fi
 done
+
+# --- How often one visitor may ask -------------------------------------------------
+# VisitorLimit changes only the edge's gateway and the repo's README, and the
+# zone edge's gateway too where a workload cluster has one: nothing else
+# renders from it, the infrared Application included. Without it every gateway
+# variant above holds the request timeout alone. hack/render refuses it without
+# a gateway edge, on the private edge, and with a header, a figure or an
+# expression the edge could not take.
+zone_edges='[{"Cluster": "zone-a", "TunnelID": "0a1b2c3d-1111-4222-8333-444455556666"}]'
+for c in "tunnel-split demo-lt none" "tunnel-split demo-lz zones"; do
+  read -r base lc zoned <<<"$c"
+  want="README.md components/edge/gateway.yaml"
+  cp "$work/$base.json" "$work/limit-off-$zoned.json"
+  if [ "$zoned" = zones ]; then
+    want="$want components/zone-edge/gateway.yaml"
+    yq -p json -o json '. + {"ZoneEdges": '"$zone_edges"'}' "$work/$base.json" >"$work/limit-off-$zoned.json"
+  fi
+  yq -p json -o json '. + {"VisitorLimit": '"$visitor_limit"'}' "$work/limit-off-$zoned.json" >"$work/limit-on-$zoned.json"
+  for on in off on; do
+    "$work/render" -out "$work/limit-$on-$zoned" -cluster "$lc" -flavor k3s -build-registry "" -data "$work/limit-$on-$zoned.json" >/dev/null
+  done
+  changed="$({ diff -rq "$work/limit-off-$zoned" "$work/limit-on-$zoned" || true; } \
+    | sed -E "s#^Files $work/limit-off-$zoned/(.*) and .* differ\$#\\1#" | sort | tr '\n' ' ' | sed 's/ $//')"
+  [ "$changed" = "$(words "$want")" ] \
+    && ok "the visitor's limit on $base, $zoned: it changes only $want" \
+    || bad "the visitor's limit on $base, $zoned: it changes '$changed', want '$(words "$want")'"
+done
+zone_policy="$(one_doc "$work/limit-on-zones/components/zone-edge/gateway.yaml" BackendTrafficPolicy edge)"
+[ "$(of "$zone_policy" '.spec.rateLimit.local.rules[0].limit.requests')" = 1200 ] \
+  && [ "$(of "$zone_policy" '.spec | keys | join(",")')" = targetRefs,rateLimit,responseOverride ] \
+  && [ "$(line "$work/limit-on-zones/components/zone-edge/gateway.yaml" 'select(.kind == "EnvoyProxy") | .spec.filterOrder[] | .name + "<" + .before')" \
+    = "envoy.filters.http.local_ratelimit<envoy.filters.http.ext_authz" ] \
+  && [ -z "$(sel "$work/limit-off-zones/components/zone-edge/gateway.yaml" 'select(.kind == "BackendTrafficPolicy") | .metadata.name')" ] \
+  && ok "a workload cluster's own edge: the zones' figure, counted before the sign-in check, and neither without the limit" \
+  || bad "a workload cluster's own edge: its limit is wrong: $zone_policy"
+i=0
+while IFS= read -r refused; do
+  i=$((i + 1))
+  # shellcheck disable=SC2086 # the flags split on purpose
+  if "$work/render" -out "$work/limit-refused-$i" -cluster demo -flavor k3s -build-registry "" ${refused%%@*} -visitor-limit "${refused#*@}" >/dev/null 2>&1; then
+    bad "hack/render $refused: rendered, want a refusal"
+  else
+    ok "hack/render ${refused/@/-visitor-limit }: refused"
+  fi
+done <<REFUSED
+@$visitor_limit
+-edge traefik -platform-domain $split_domain @$visitor_limit
+-edge gateway -platform-domain $split_domain -private-edge @$visitor_limit
+-edge gateway -platform-domain $split_domain @{"Header": "CF Connecting", "Infrared": 600, "Zones": 1200}
+-edge gateway -platform-domain $split_domain @{"Header": "CF-Connecting-IP", "Infrared": 600}
+-edge gateway -platform-domain $split_domain @{"Header": "CF-Connecting-IP", "Infrared": 600, "Zones": 1200, "Spare": "192[.]0["}
+REFUSED
 
 # --- A policy is never in a wave before its Gateway ---------------------------------
 # Envoy Gateway writes no status on a policy whose target Gateway does not
