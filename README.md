@@ -2057,6 +2057,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredStoresDisksUneven` | the emptiest of them has had over 25 points more of its disk free than the fullest for 12 hours: the masters' `volume.balance` does not get through | warning |
 | `InfraredCertificateNotRenewed` | a certificate is more than a day past the day cert-manager should have renewed it (`certmanager_certificate_renewal_timestamp_seconds`, the scrape `cert-manager`), by `issuer_name`, at once. Not where cert-manager is among the disabled components | warning |
 | `InfraredModelKeyRefused` | Anthropic refused a model call of one of the install's own orgs, or of one that reaches Claude through the install's federation, and no agent step of that org has succeeded since: the operator's `infrared_model_calls_total` with the error `invalid_request_error` (a key out of credit, or over a spend limit), `authentication_error`, `permission_error` or `billing_error`, against `infrared_step_attempts_total{outcome="succeeded"}`; its value is how many orgs | critical |
+| `InfraredDailyAuditFailed` | a step of the AgentWorkflow `daily-audit` failed in the last 25 hours, by `org`, at once: the operator's `infrared_step_attempts_total` with the outcome `failed` or `dead_lettered`. Not of an org that signed itself up, and not where Anthropic refused an audit's model call, which is the alert above | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -2112,6 +2113,14 @@ Anthropic would not give (the step fails before any call), and an org on the
 install's included runs, which the operator's series do not tell from one with
 its own key. It carries `infrared_investigate: "false"`, since no agent can
 investigate without a key, and `infrared_slack: "true"`.
+
+`InfraredDailyAuditFailed` (workspace TODO 1487) is for a look that did not
+happen. The three steps of a `daily-audit` run stand on their own, so the run
+goes on past one that fails and reads `Succeeded`, and nobody was told. One of
+the three, `sre-daily-audit`, is what follows every other alert until its cause
+is gone. It is one alert for an org, however many Products' audits failed. The 25
+hours reach the next night's audits, so the same failure two nights running is
+still one alert, and one that ends means a night without a failure.
 
 The chart's own `ServiceDown` and `TargetDown` fire beside these for the
 stack's components, and take the same route.

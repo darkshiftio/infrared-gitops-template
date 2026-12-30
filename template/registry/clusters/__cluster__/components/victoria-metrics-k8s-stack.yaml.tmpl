@@ -1625,6 +1625,7 @@ spec:
           # down, a conformance run more than 30 minutes past its time limit or a
           # template no conformance run has passed in 36 hours, the copy of
           # Grype's database more than 36 hours old or, while it is on, none, a
+          # model key Anthropic refuses, an audit of the night that failed, a
           # SeaweedFS server short of disk or much fuller than another[[ if $certManager ]], a
           # certificate a day past its renewal[[ end ]][[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
           # VMSingle's own) refused for 15 minutes[[ end ]]. The operator writes the
@@ -1917,6 +1918,29 @@ spec:
                         summary: "Anthropic refuses the model key of this install's agents, in {{ `{{ $value }}` }} of its orgs: it is out of credit, or no longer valid. Every agent there stops."
                         description: "The newest stopped step says which of the two. Out of credit: a person adds credit, in the Claude Console, to the account that pays for the key; one account can pay for the keys of several orgs and installs. No longer valid: an org admin sets another in Settings, Model provider. Check now there tells at once whether the key works; then try each stopped step again. The alert ends when a step succeeds."
                         resolved: "No refused model key any more: an agent's step has succeeded since, or none has run for three days."
+                    # A step of the night's audits that failed (workspace TODO 1487;
+                    # README "An install's own alerts"). Its run goes on past the step
+                    # and reads Succeeded, so until this nobody was told that an audit
+                    # had not looked, and the reliability audit is the one that follows
+                    # these alerts. One alert for an org, however many failed. 25 hours
+                    # carry it to the next night, whose failure is the same alert. The
+                    # audits that a refused model key stopped are InfraredModelKeyRefused's,
+                    # and an org that signed itself up sees its own runs.
+                    - alert: InfraredDailyAuditFailed
+                      expr: |-
+                        sum by (org) (increase(infrared_step_attempts_total{job="infrared-operator", platform="[[ $platform ]]", workflow="daily-audit", outcome=~"failed|dead_lettered"}[25h])) > 0
+                        unless on (org) sum by (org) (increase(infrared_model_calls_total{job="infrared-operator", platform="[[ $platform ]]", workflow="daily-audit", error=~"invalid_request_error|authentication_error|permission_error|billing_error"}[25h])) > 0
+                        and on (org) last_over_time(infrared_org_info{job="infrared-operator", platform="[[ $platform ]]", kind!="tenant"}[15m])
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "{{ `{{ $value }}` }} step(s) of the daily audits of the org {{ `{{ $labels.org }}` }} failed in the last day, in runs that read Succeeded."
+                        description: >-
+                          By role:{{ `{{ range query (printf "sort_by_label(sum by (role) (increase(infrared_step_attempts_total{job=\"infrared-operator\", platform=\"[[ $platform ]]\", org=\"%s\", workflow=\"daily-audit\", outcome=~\"failed|dead_lettered\"}[25h])) > 0, \"role\")" $labels.org) }} {{ . | label "role" }} {{ . | value }}{{ end }}` }}.
+                          What those audits found, or would have, reached nobody. A daily-audit run goes on past a step
+                          that fails: the run's message names the step, and the step says why. The alert ends 25 hours
+                          after the last failure, once a night has passed without one.
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown
                       expr: max(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})
