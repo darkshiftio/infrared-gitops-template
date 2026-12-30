@@ -47,7 +47,7 @@ fail() {
 }
 
 log "1. the CRDs at ate.dev/v1, and the gVisor SandboxConfig"
-for crd in workerpools.ate.dev sandboxconfigs.ate.dev csidriverconfigs.ate.dev; do
+for crd in workerpools.ate.dev sandboxconfigs.ate.dev; do
   case " $(k get crd "$crd" -o jsonpath='{.spec.versions[*].name}' 2>/dev/null) " in
     *" v1 "*) pass "$crd serves ate.dev/v1" ;;
     *) fail "$crd does not serve ate.dev/v1" ;;

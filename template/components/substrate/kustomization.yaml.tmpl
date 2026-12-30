@@ -1,5 +1,5 @@
 [[- if and .Stores .SubstrateCapable .Registry -]]
-# Agent Substrate 1.0's control plane (the `substrate` Application, wave 22), in
+# Agent Substrate's control plane (the `substrate` Application, wave 22), in
 # the namespace ate-system. Upstream's manifests, vendored from the pinned
 # release by scripts/vendor-substrate.sh, with upstream's images by digest:
 #
@@ -359,56 +359,12 @@ patches:
         template:
           metadata:
             annotations:
-              infrared.darkshift.io/egress-settings: d2a67ff2160ff97af861d9c957d83274c760b60187ab45c0d01013052dea479a
+              infrared.darkshift.io/egress-settings: f275b3affdf98aed4deecbce46f426e6765185a9d3b0705086a59f5f539f4f46
           spec:
             volumes:
               - name: actor-id-ca-certs
                 secret:
                   secretName: actor-id-ca-certs-v1
-  # gVisor: release 20261207.3, which upstream's v1.1.0 made its default for its
-  # security fixes, disabling every one before it (workspace TODO 1403). A
-  # version is one object's change: a running actor ends on the version it
-  # started on, the next one starts on this, and no worker restarts. On arm64
-  # it stays 20261102.0: this Substrate knows no name for four processor
-  # features the new one prints (dit, flagm, ilrcpc, uscat), so on a Mac's
-  # processor no new worker would start; Substrate 1.1 reads them. The first
-  # two operations fail the build once upstream's own list changes, so a move
-  # to another release decides this again.
-  - target:
-      group: ate.dev
-      version: v1
-      kind: SandboxConfig
-      name: gvisor-default
-    patch: |-
-      - op: test
-        path: /spec/versions/0/name
-        value: v6
-      - op: test
-        path: /spec/versions/1/name
-        value: v7
-      - op: replace
-        path: /spec/versions/0/state
-        value: Disabled
-      - op: replace
-        path: /spec/versions/1/state
-        value: Disabled
-      - op: replace
-        path: /spec/defaultVersion
-        value: v9-amd64
-      - op: add
-        path: /spec/versions/-
-        value:
-          name: v9-amd64
-          state: Enabled
-          assets:
-            amd64:
-              gvisor:
-                url: gs://gvisor/releases/release/20261207.3/x86_64/gvisor.tar.zstd
-                sha256: 726ecf696617ed84779827efee8ba56c232c96b3954ed8e8dbbfca572c309b14
-            arm64:
-              gvisor:
-                url: gs://gvisor/releases/release/20261102.0/aarch64/gvisor.tar.zstd
-                sha256: f702ae92ad7a0c4134be34ca23f52966dbb696db0c0f5b8ec439210ab2cd7c6a
   # Pod Security restricted (infrared-docs-internal docs/home-defense.md,
   # step 8). Upstream's API, identity provider, controller, router and egress
   # gateway already run as non-root, drop every capability (the API adds back
