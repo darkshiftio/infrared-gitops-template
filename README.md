@@ -101,6 +101,7 @@ Every `.tmpl` is executed against this value (JSON names equal Go names):
 | `.AdmissionPolicies` | absent or `false`, `true` | the operator's `INFRARED_ADMISSION_POLICIES`, the chart's `tenancy.admissionPolicies.enabled`: the operator's admission policies on tenants' namespaces (ADR 0066 D6), which the `infrared` Application carries |
 | `.DenyLogging` | absent or `false`, `true` | the operator's `INFRARED_DENY_LOGGING`, the chart's `tenancy.denyLogging.enabled`: GKE logs the denies of tenants' namespaces (ADR 0066 D10), which the `infrared` Application carries |
 | `.ArgoCDRestrictDefaultProject` | absent or `false`, `true` | the operator's `INFRARED_ARGOCD_RESTRICT_DEFAULT_PROJECT`, the chart's `tenancy.argoCD.restrictDefaultProject`: Argo CD's default project takes the platform org's gitops repo alone (ADR 0066 D10), which the `infrared` Application carries |
+| `.ArgoCDOrgClusterMemory` | absent or `""`, a quantity such as `4Gi` | the operator's `INFRARED_ARGOCD_ORG_CLUSTER_MEMORY`, the chart's `tenancy.argoCD.orgClusterMemory`: Argo CD runs two application controllers, one of them for the clusters orgs own, each with this memory limit (see "The clusters orgs own"); the `infrared` Application carries the setting |
 | `.BuildCaps` | absent or `""`, one line of JSON | the operator's `INFRARED_BUILD_CAPS`, the Infrared chart's `tenancy.buildCaps` as `{"enabled":true,"deadlineMinutes":...,"minutesPerOrgPerDay":...}`: each tenant build's deadline and its org's build minutes a UTC day (workspace TODO 473). The operator keeps them; the `infrared` Application carries the setting (see "The caps"). `hack/render` refuses anything but one line of JSON with `"enabled":true` and those two keys |
 | `.TenantStorage` | absent or `""`, one line of JSON | the operator's `INFRARED_TENANT_STORAGE`, the chart's `tenancy.tenantStorage` as `{"enabled":true,"capGi":...,"minDiskGi":...}`: the cap on every tenant org's volumes together (workspace TODO 473), which the `infrared` Application carries |
 | `.MetricsStorage` | absent or ``, `40Gi` | the operator's `INFRARED_METRICS_STORAGE`, the Infrared chart's `operator.metricsStorage`: the size of the install's own metrics store, VMSingle's claim, or on k3s with the stores the `emptyDir` its data is on (infrared-docs-internal ADR 0075; see "The metrics store's size"). The canonical form of a whole number above zero of `Mi`, `Gi` or `Ti` (`hack/render` refuses anything else); empty is `10Gi`, as before the field existed |
@@ -238,6 +239,7 @@ its data while they are unset (`make verify` checks it).
 without the stores and the registry: the operator does all of it. It leaves
 each out of its data while it is unset (`make verify` checks it).
 `.BuildCaps` and `.TenantStorage` do the same.
+`.ArgoCDOrgClusterMemory` changes the `argocd` and the `infrared` Application.
 `.MetricsStorage` changes only the `victoria-metrics-k8s-stack` Application,
 nothing in it but VMSingle's claim, or on k3s with the stores its `emptyDir`
 and the comment that names its size; the operator leaves it out of its data
@@ -348,6 +350,7 @@ set, so a cluster without it renders the same file as before:
 | `.AdmissionPolicies` | `tenancy.admissionPolicies.enabled: true` |
 | `.DenyLogging` | `tenancy.denyLogging.enabled: true` |
 | `.ArgoCDRestrictDefaultProject` | `tenancy.argoCD.restrictDefaultProject: true` |
+| `.ArgoCDOrgClusterMemory` | `tenancy.argoCD.orgClusterMemory` |
 | `.BuildCaps` | `tenancy.buildCaps`, the JSON as it is |
 | `.TenantStorage` | `tenancy.tenantStorage`, the JSON as it is |
 
@@ -2038,6 +2041,17 @@ has a route to `infrared-platform` before it; until workspace TODO 1494 it was
 dropped unseen. Before this the chart's default sent everything unrouted to a
 blackhole.
 
+Every rule reads this install's own series alone, the chart's and the
+template's, whatever other installs' series its store holds. vmalert sends a
+rule group's `params` with each of its queries, and VMSingle holds every series a
+query reads to `extra_filters`: this install's platform, none (most recorded
+series), or one with a slash (the kubelet's `kubernetes_build_info` names an
+operating system and architecture there). The chart's groups get it from
+`defaultRules.group.spec.params`; a VMRule of the template's sets it on each of its
+groups, and `scripts/verify.sh` fails without it. A rule that has to read another
+install's series, such as one of the telemetry plane's own, belongs in a VMRule of
+that install's, without the filter.
+
 The rules are the VMRule `monitoring/infrared-platform`, each on this install's
 own platform label (on the plane VMSingle holds every install's series), with
 `severity` and `infrared_platform: "true"` and never `infrared_product`; the
@@ -2064,6 +2078,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredApplicationsNotAtRest` | one or more of the install's own Argo CD Applications have not been in sync and healthy for 55 of the last 60 minutes, all of them in one alert: `argocd_app_info` (the scrape `argocd`) with a `sync_status` other than `Synced`, or a `health_status` other than `Healthy` or `Suspended`. Not an org's Products (the projects `products` and `org-<org>`), and not the sync of one a person took off automatic sync | warning |
 | `InfraredActorLeftBehind` | for an hour, more agent steps have held an actor of Agent Substrate's than runs are at work: the operator's `infrared_actor_pool_steps` above its `infrared_runs{phase="Running"}`; its value is how many steps | warning |
 | `InfraredGiteaCorrectionsRepeating` | the operator has set the same kind of setting of an org's Gitea steps user or team back more than 3 times in 3 hours, for 15 minutes: its `infrared_gitea_corrections_total`, by `object` (`steps_user`, `steps_team`, `team_member`, `team_repository`), one alert for each however many orgs; its value is how many orgs | warning |
+| `InfraredImageNotPulled` | with `.Stores` and `.Registry` only, where the template runs the registry: one or more containers have waited ten of the last twelve minutes for an image from the install's own registry, on its cluster or on a workload cluster, all of them in one alert: `kube_pod_container_status_waiting_reason` with `ImagePullBackOff` or `ErrImagePull`, of a container whose `image_spec` (`kube_pod_container_info`) begins with the registry's address; its value is how many containers | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -2165,6 +2180,22 @@ Events `GiteaStepsTeamChanged` and `GiteaStepsUserChanged` on the GitProvider
 `gitea` in the org's namespace say what each pass set back. It ends once 3 hours
 hold 3 or fewer, an hour and a half after the loop stops.
 
+`InfraredImageNotPulled` is for an image the install holds and a pod does not
+get. The registry inside the cluster is the install's, and so is the credential
+that reads it, so a container that waits for an image from there mostly waits for
+the install, whoever's app it is. An app that names an image nobody pushed waits
+too, and its `description` says how to tell them apart: so it carries
+`infrared_investigate: "false"` and `infrared_slack: "true"`, a person reads it, and
+no investigation starts. A few minutes are normal, while the registry
+starts or a credential arrives; ten are not. The ten are counted for each
+container by itself, out of the last twelve since a read may fail, so several
+that wait a little one after the other fire nothing. The kubelet gives its two
+reasons in turns, which is one wait. All that waited ten minutes are one alert:
+the `summary` counts them and the `description` names ten, each with its cluster,
+since a workload cluster's pods are seen wherever Infrared reads that cluster's
+metrics. An image from another registry is left out, a matter for whoever chose
+it, and so is an init container, whose waiting has a series of its own.
+
 The chart's own `ServiceDown` and `TargetDown` fire beside these for the
 stack's components, and take the same route.
 
@@ -2229,7 +2260,8 @@ the API's platform receiver as before. Two routes follow the receiver `none`'s:
 the first to the receiver `slack`, with `continue` and a `repeat_interval` of
 24h, the second to `infrared-platform` again, since a route that matches takes
 the alert from the root's receiver even with `continue`. The alerts on the copy
-of Grype's database and on a refused model key carry the label.
+of Grype's database, on a refused model key and on an image that is not pulled
+carry the label.
 
 The receiver `slack` reads the webhook's URL from
 `/etc/vm/secrets/infrared-alerts-slack/url` at each message (`api_url_file`),
@@ -2542,6 +2574,18 @@ starts with it on has no such window.
 pod in `stores`: the filer, master and volume servers refuse a caller without a
 token or a certificate, and the S3 gateway still serves the registry's bucket.
 It runs against a cluster, never from CI.
+
+### The clusters orgs own
+
+With `.ArgoCDOrgClusterMemory` (the Infrared chart's
+`tenancy.argoCD.orgClusterMemory`, such as `4Gi`; empty by default) Argo CD runs
+two application controllers: `argocd-application-controller-0` for this cluster
+and the platform's workload clusters, `argocd-application-controller-1` for the
+clusters orgs own, each with that memory limit. The operator names a cluster's
+controller in its cluster Secret (`shard`). The `argocd` Application makes the
+second controller with one patch on the vendored StatefulSet: two replicas,
+`ARGOCD_CONTROLLER_REPLICAS`, and the memory. It needs an operator that fills the
+field, so an install takes this version of the template after that operator.
 
 ### The rest of the tenancy
 
