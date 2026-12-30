@@ -2060,6 +2060,81 @@ func TestTenantStores(t *testing.T) {
 	}
 }
 
+// The budget of a cluster's own DNS (workspace TODO 1455): GKE runs two kube-dns
+// pods with none, so replacing machines can end both at once. This cluster gets
+// it where its nodes are Google Cloud's, and each workload cluster with an edge
+// of its own whatever the cloud here. It never takes in EKS's CoreDNS, which has
+// a budget already: a pod under two can never be evicted.
+func TestClusterDNS(t *testing.T) {
+	base := Data{ClusterName: "c1", ClusterFlavor: "k3s", GitopsRepoURL: "https://github.com/acme/gitops",
+		DefaultBranch: "main", InfraredChartRepo: "ghcr.io/darkshiftio/charts", InfraredChartVersion: "0.1.0",
+		InfraredNamespace: "infrared", TemplateVersion: "v0.1.0", Edge: "gateway", PlatformDomain: "darkshift.cloud",
+		InfraredHost: "infrared.darkshift.io", TunnelID: "6ff42ae2-765d-4adf-8112-31c55c1551ef"}
+	zones := []ZoneEdge{{Cluster: "zone-a", TunnelID: "0a1b2c3d-1111-4222-8333-444455556666"},
+		{Cluster: "zone-b", TunnelID: "0b1b2c3d-1111-4222-8333-444455556666"}}
+	// What render returns: the Applications, the budget and the AppProjects.
+	render := func(change func(*Data)) (apps, budget, projects string) {
+		t.Helper()
+		d := base
+		change(&d)
+		if err := validate(d); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(t.TempDir(), "out")
+		if _, err := Render(filepath.Join("..", "..", "template"), out, d); err != nil {
+			t.Fatal(err)
+		}
+		read := func(f string) string {
+			b, err := os.ReadFile(filepath.Join(out, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b)
+		}
+		return read("registry/clusters/c1/components/cluster-dns.yaml"), read("components/cluster-dns/budget.yaml"),
+			read("components/appprojects/appprojects.yaml")
+	}
+	here := "  project: platform\n"
+	there := func(cluster string) string { return "    name: " + cluster + "\n    namespace: kube-system\n" }
+	for _, c := range []struct {
+		name     string
+		change   func(*Data)
+		here     int
+		clusters []string
+	}{
+		{"no cloud", func(*Data) {}, 0, nil},
+		{"AWS", func(d *Data) { d.Cloud = "aws" }, 0, nil},
+		{"Google Cloud", func(d *Data) { d.Cloud = "gcp" }, 1, nil},
+		{"Google Cloud, disabled", func(d *Data) { d.Cloud, d.ZoneEdges, d.Disabled = "gcp", zones, []string{"cluster-dns"} }, 0, nil},
+		{"zone edges alone", func(d *Data) { d.ZoneEdges = zones }, 0, []string{"zone-a", "zone-b"}},
+		{"Google Cloud with zone edges", func(d *Data) { d.Cloud, d.ZoneEdges = "gcp", zones }, 1, []string{"zone-a", "zone-b"}},
+	} {
+		apps, _, projects := render(c.change)
+		if n := strings.Count(apps, "kind: Application\n"); n != c.here+len(c.clusters) || strings.Count(apps, "path: components/cluster-dns\n") != n {
+			t.Errorf("%s: %d Applications, want %d, each of components/cluster-dns", c.name, n, c.here+len(c.clusters))
+		}
+		if strings.Count(apps, here) != c.here || strings.Count(apps, "    server: https://kubernetes.default.svc\n    namespace: kube-system\n") != c.here {
+			t.Errorf("%s: this cluster's Application is there %d times, want %d", c.name, strings.Count(apps, here), c.here)
+		}
+		for _, cluster := range c.clusters {
+			if !strings.Contains(apps, there(cluster)) {
+				t.Errorf("%s: no Application puts the budget on %s", c.name, cluster)
+			}
+			// Without this Argo CD refuses the Application.
+			if !strings.Contains(projects, "    - name: "+cluster+"\n      namespace: kube-system\n") {
+				t.Errorf("%s: the AppProject zone-edges does not let it onto %s", c.name, cluster)
+			}
+		}
+	}
+	_, budget, _ := render(func(*Data) {})
+	for _, want := range []string{"kind: PodDisruptionBudget\n", "  namespace: kube-system\n", "  maxUnavailable: 1\n", "      k8s-app: kube-dns\n",
+		"      - key: eks.amazonaws.com/component\n        operator: DoesNotExist\n"} {
+		if !strings.Contains(budget, want) {
+			t.Errorf("the budget lacks %q", want)
+		}
+	}
+}
+
 // Each workload cluster's own edge (infrared-docs-internal ADR 0104 D2): the
 // operator hands ZoneEdges by its Go name, absent is none; they need a gateway
 // edge with a platform domain and Infrared's own name, and no private edge;

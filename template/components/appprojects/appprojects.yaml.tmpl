@@ -163,6 +163,9 @@ spec:
       namespace: envoy-gateway-system
     - name: [[ .Cluster ]]
       namespace: infrared-metrics
+    # Its DNS's budget alone (components/cluster-dns).
+    - name: [[ .Cluster ]]
+      namespace: kube-system
 [[- if $.TenantStores ]]
     - name: [[ .Cluster ]]
       namespace: cnpg-system

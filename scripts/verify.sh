@@ -4334,6 +4334,7 @@ render_again() {
 }
 for v in "k3s api-priority cert-manager external-secrets infisical kpack victoria-metrics-k8s-stack" \
     "eks aws-load-balancer-controller" \
+    "gcs-gke cluster-dns" \
     "k3s-builds builds" \
     "gateway platform-tokens envoy-gateway origin-ca-issuer external-dns edge" \
     "stores-plain cloudnative-pg postgres seaweedfs" \

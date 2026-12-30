@@ -1,0 +1,26 @@
+# One copy of the cluster's DNS stays up while its machines are replaced. GKE
+# runs two kube-dns pods, only prefers them on two machines and gives them no
+# budget, so emptying machines can end both at once. A new one takes up to 50
+# seconds to be ready, and until then nothing in the cluster finds a name, the
+# edge's sign-in check among them (workspace TODO 1455).
+#
+# A pod under two budgets can never be evicted. EKS's CoreDNS has the same label
+# and a budget of its own, so its pods are left out here. Should GKE ever ship a
+# budget for kube-dns, this one has to go: a drain would wait an hour for it.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kube-dns
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+spec:
+  maxUnavailable: 1
+  # A copy that is broken already does not hold a machine back.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      k8s-app: kube-dns
+    matchExpressions:
+      - key: eks.amazonaws.com/component
+        operator: DoesNotExist

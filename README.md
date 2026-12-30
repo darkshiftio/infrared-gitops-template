@@ -395,6 +395,7 @@ pull secret, existing Secrets, build registry, and the install's settings in
 | — | `registry-<cluster>` (root) | this repo, `registry/clusters/<cluster>/components` | `.DefaultBranch` |
 | 0 | `appprojects` | `components/appprojects` | — |
 | 1 | `api-priority` | `components/api-priority`: a PriorityLevelConfiguration and a FlowSchema (see "The controllers' lane at the Kubernetes API") | — |
+| 1 | `cluster-dns` (`.Cloud` `gcp` only; and `cluster-dns-<cluster>` on each of ZoneEdges' clusters) | `components/cluster-dns`: a PodDisruptionBudget (see "The cluster's own DNS") | — |
 | 10 | `cert-manager` | https://charts.jetstack.io `cert-manager` | v1.21.4 |
 | 10 | `external-secrets` | https://charts.external-secrets.io `external-secrets` | 2.15.0 |
 | 10 | `aws-load-balancer-controller` (eks only) | https://aws.github.io/eks-charts | 3.5.0 |
@@ -466,6 +467,18 @@ kubectl --context <cluster> get --raw /metrics |
   grep 'apiserver_flowcontrol_dispatched_requests_total{.*controllers-leader-election'
 ```
 
+### The cluster's own DNS
+
+GKE runs two `kube-dns` pods. It only prefers them on two machines and gives them no budget, so emptying machines for an
+upgrade can end both at once, and a new one takes up to 50 seconds to be ready. Until then nothing in the cluster finds a
+name, the edge's sign-in check among them. `components/cluster-dns` (wave 1) is that budget, `kube-system/kube-dns`: one of
+the two stays up. It renders where the nodes are Google Cloud's (`.Cloud` `gcp`), in the project `platform`, and on each of
+`.ZoneEdges`' clusters, in the project `zone-edges`, which gains the namespace `kube-system` on them for it.
+
+A pod under two budgets can never be evicted, which would hold every drain up. EKS's CoreDNS carries the same label and has a
+budget of its own, so the selector leaves it out, whatever cloud a workload cluster runs on. If GKE ever ships a budget for
+`kube-dns`, take this one away (`cluster-dns` among the disabled components does it on the management cluster at once).
+
 ### Layers and wave bands
 
 Infrared shows the management cluster's platform layer by layer, in the order
@@ -493,7 +506,7 @@ whose value is not a layer the API knows.
 | 3 | GitOps (`gitops`) | `registry-<cluster>`, `appprojects` (0), `api-priority` (1), `argocd` (100) | Argo CD's application controller and repo server |
 | 4 | Secrets (`secrets`) | `external-secrets` (10), `platform-tokens` (11), `infisical` (15), `stores-credentials` (19) | |
 | 5 | Certificates (`certificates`) | `cert-manager` (10) | |
-| 6 | Edge and DNS (`edge`) | `aws-load-balancer-controller` (10), `envoy-gateway` (11), `origin-ca-issuer` (11), `external-dns` (12), `external-dns-domain` (12), `edge` (13) | |
+| 6 | Edge and DNS (`edge`) | `aws-load-balancer-controller` (10), `envoy-gateway` (11), `origin-ca-issuer` (11), `external-dns` (12), `external-dns-domain` (12), `edge` (13); the cluster's own: `cluster-dns` (1) | |
 | 7 | Databases (`databases`) | `cloudnative-pg` (16), `postgres` (17) | |
 | 8 | Object storage (`object-storage`) | `seaweedfs` (18) | |
 | 9 | Registry (`registry`) | `zot` (20) | |
