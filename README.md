@@ -2024,11 +2024,15 @@ VMAlertmanager mounts every Secret it is given (the pod waits for it); grouped
 by `alertname` and `severity`, `group_wait` 30s, `group_interval` 5m,
 `repeat_interval` 4h. The API opens an Incident on the platform org's own
 Product (the chart's `observability.platformProduct`), or an install-wide one
-where the install holds none. Each org's alerts keep their own route first: the
-VMAlertmanagerConfig `infrared-incidents` the operator writes in the org's
-namespace, which the VictoriaMetrics operator merges in as a sub-route with a
-matcher on that namespace, so an alert that matches it never reaches the root's
-receiver. Before this the chart's default sent everything unrouted to a
+where the install holds none. Each org's alerts, its Products', keep their own
+route: the VMAlertmanagerConfig `infrared-incidents` the operator writes in the
+org's namespace, which the VictoriaMetrics operator merges in after the routes
+here with a matcher on that namespace, so an alert that matches it never reaches
+the root's receiver. The API opens an Incident there for an alert with
+`infrared_product` alone, so an alert about an org's own namespace
+(`ir-org-<org>`) and no Product, such as one of Infrared's own Jobs for the org,
+has a route to `infrared-platform` before it; until workspace TODO 1494 it was
+dropped unseen. Before this the chart's default sent everything unrouted to a
 blackhole.
 
 The rules are the VMRule `monitoring/infrared-platform`, each on this install's
@@ -2044,7 +2048,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredOperatorReconcileErrors` | the operator's `controller_runtime_reconcile_total{result="error"}` has grown in every 20 minutes of an hour, by controller: one object that keeps failing, which is tried again every 16 minutes and 40 seconds at the longest, is enough (workspace TODO 1348) | warning |
 | `InfraredMetricsStoreDown` | `up` of this install's VMSingle's own scrape (the job `vmsingle-victoria-metrics-k8s-stack`, alone: another VMSingle beside it, such as the home's telemetry store, alerts on its own) is 0 or absent for 3 minutes | critical |
 | `InfraredConformanceRunStuck` | a conformance run still going (Pending, Running or Deleting) is more than 30 minutes past its suite's time limit, counted from its start: the operator's `infrared_conformance_run_overdue_seconds` over 1800, by `suite` and `template`, at once | warning |
-| `InfraredTemplateConformanceStale` | no conformance run of a template its suite names has passed in 36 hours: `time()` less the operator's `infrared_conformance_last_passed_timestamp_seconds` over 36 hours, by `suite` and `template`, at once, for every suite but `installs` | warning |
+| `InfraredTemplateConformanceStale` | no conformance run of a template its suite names has passed in 36 hours: `time()` less the operator's `infrared_conformance_last_passed_timestamp_seconds` over 36 hours, by `suite` and `template`, at once, for every suite but `installs`, and for none that is suspended (the operator's `infrared_conformance_suspended`) | warning |
 | `InfraredInstallConformanceFailed` | the last run of the suite `installs` (install conformance, infrared-docs-internal ADR 0100: an install backed up, its cluster lost, restored onto another) failed: the operator's `infrared_conformance_last_result` is 0, by `suite` and `template`, at once, until a run passes | warning |
 | `InfraredInstallConformanceStale` | no run of the suite `installs` has passed in 60 hours, since it runs every other day: as `InfraredTemplateConformanceStale`, over 60 hours | warning |
 | `InfraredGrypeCopyStale` | the newest copy of Grype's vulnerability database in the install's registry is more than 36 hours old: `time()` less the operator's `infrared_security_evidence_grype_db_built_timestamp_seconds`, in hours, over 36, by `repository`, at once | warning |
@@ -2099,6 +2103,29 @@ pod whose init container failed keeps its other containers in
 `KubeContainerWaiting` and `KubePodNotReady` on a pod in an org's builds
 namespace (`builds-<org>`) go to the receiver `none`: a failed build's pod
 stays in `Init:Error`, and the Build reports the failure to the org.
+
+The chart's `KubeJobFailed` is off as well, and `infrared-kubernetes` fires it:
+a Job no CronJob and no Cluster owns alerts while it stands failed, and one of
+theirs only while it is its owner's newest.
+One failure is one alert (workspace TODO 1418): the label `jobs` is the Job's
+name less the time a CronJob ends it with, and for the Jobs the operator makes
+for each commit or image (`summary-video-*`, `go-cache-*`,
+`security-evidence-*`, `security-rescan-*`) their kind alone. A run's step is
+left out, since its run says that it failed. A failed Job is deleted in time,
+which ends its alert though nothing is fixed, so an alert that comes back is
+the same failure; within 6 hours it reopens the same Incident.
+
+`infrared-kubernetes` adds one alert the chart has no like of:
+`KubeContainerOOMKilled` (warning; workspace TODO 1487), for a container
+restarted three times or more in a day whose last end was `OOMKilled`. The
+chart's `KubePodCrashLooping` wants 15 minutes of a crash loop, and its back-off
+is five at most, so a container that runs for a while between two kills never
+alerted. It counts a pod's restarts now less the fewest of the last day, since
+`increase()` takes a move of kube-state-metrics to another node for restarts.
+There is one alert for each container name of a namespace, so a workload's pods
+share an Incident and the next pod of a rollout opens no other. Its description
+names the pods last killed this way, each with its memory limit. It ends by
+itself when the pod is replaced, or when a day holds fewer than three.
 
 ### Slack
 

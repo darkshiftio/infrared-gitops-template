@@ -370,9 +370,9 @@ spec:
                 readOnly: true
 [[- end ]]
           # The root route (infrared-docs-internal ADR 0069 T9; workspace TODO
-          # 429). Each org's alerts take the org's own route first: the
+          # 429). Each org's alerts, its Products', take the org's own route: the
           # VMAlertmanagerConfig the operator writes in the org's namespace,
-          # which the VictoriaMetrics operator merges in here as a sub-route
+          # which the VictoriaMetrics operator merges in after these routes
           # with a matcher on that namespace. Every other alert, the install's
           # own (the chart's Kubernetes rules, the metrics' copy's, the API's,
           # the operator's, the store's and the writes to the plane, the VMRule
@@ -384,9 +384,12 @@ spec:
           # Noise goes to the receiver none, which sends nowhere: the chart's
           # Watchdog, which always fires to prove the path works, InfoInhibitor,
           # which only mutes info alerts, and every alert of severity info or
-          # none, such as a recording rule that produces no data. On
-          # infrared-cp-google on 2026-11-06 these were 20 of 29 open Incidents,
-          # none asking anything of a person. The API drops them too.
+          # none about no Product, such as a recording rule that produces no
+          # data. On infrared-cp-google on 2026-11-06 these were 20 of 29 open
+          # Incidents, none asking anything of a person. The API drops them too.
+          # A Product's info alert keeps its org's route: InfraredAgentOutOfMemory,
+          # for which the API opens an info Incident on the Product, uninvestigated,
+          # never reached it until workspace TODO 1494.
           config:
             route:
               receiver: infrared-platform
@@ -401,6 +404,7 @@ spec:
                 - receiver: none
                   matchers:
                     - severity=~"info|none"
+                    - infrared_product=""
                 # A build's pods in an org's builds namespace, builds-<org>:
                 # kpack's pod for a build that failed stays in Init:Error, and
                 # the chart's KubeContainerWaiting and KubePodNotReady fire on
@@ -472,6 +476,19 @@ spec:
                   matchers:
                     - infrared_slack="true"
 [[- end ]]
+                # Something in an org's own namespace, ir-org-<org>, that is
+                # about no Product: Infrared's own Jobs for the org, such as
+                # the fill of a Go build cache. The org's route, which the
+                # VictoriaMetrics operator puts after these, would take it by
+                # its namespace, and the API opens an Incident there for a
+                # Product's alert alone, so it was dropped unseen: on one
+                # install 54 in a month, 45 of them caches that had failed for
+                # nine days (workspace TODO 1494). It is the install's own, and
+                # goes where the rest of those go.
+                - receiver: infrared-platform
+                  matchers:
+                    - namespace=~"ir-org-.+"
+                    - infrared_product=""
             # One cause, one Incident (workspace TODO 1045). A target vmagent
             # cannot scrape fires TargetDown, and with it vmagent's own
             # TooManyScrapeErrors and TooManyLogs (each failed scrape is a
@@ -1620,17 +1637,29 @@ spec:
                       annotations:
                         summary: "A conformance run of {{ `{{ $labels.template }}` }} is more than 30 minutes past its time limit."
                         description: "Suite {{ `{{ $labels.suite }}` }}. The run may still hold a cluster that bills: read its steps and its cluster's deletion on the Clusters page. The alert ends when the run does."
+                    # Stale leaves out a suite that is suspended: no run of it is
+                    # due, so none is late. The operator says so in
+                    # infrared_conformance_suspended, and an operator from before
+                    # that series alerts as it did. Each restart of the operator
+                    # drops its series for a minute, which ended the alert and
+                    # started it anew, 11 times in nine days on one install: it
+                    # keeps firing for 15 minutes without them, and so ends 15
+                    # minutes after a run passes (workspace TODO 1442).
                     - alert: InfraredTemplateConformanceStale
-                      expr: time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]", suite!="installs"}) > 36 * 3600
+                      expr: |-
+                        time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]", suite!="installs"}) > 36 * 3600
+                        unless on (suite) infrared_conformance_suspended{job="infrared-operator", platform="[[ $platform ]]"} == 1
+                      keep_firing_for: 15m
                       labels:
                         severity: warning
                         infrared_platform: "true"
                         infrared_investigate: "false"
                       annotations:
                         summary: "No conformance run of {{ `{{ $labels.template }}` }} has passed in 36 hours."
-                        description: "Suite {{ `{{ $labels.suite }}` }}. Its runs fail, are refused by the monthly cap, are skipped while one still goes, or are suspended: read the suite on the Clusters page. The alert ends when a run passes."
+                        description: "Suite {{ `{{ $labels.suite }}` }}. Its runs fail, are refused by the monthly cap, or are skipped while one still goes: read the suite on the Clusters page. The alert ends when a run passes."
                     - alert: InfraredInstallConformanceFailed
                       expr: max by (suite, template) (infrared_conformance_last_result{job="infrared-operator", platform="[[ $platform ]]", suite="installs"}) == 0
+                      keep_firing_for: 15m
                       labels:
                         severity: warning
                         infrared_platform: "true"
@@ -1639,14 +1668,17 @@ spec:
                         summary: "The last install conformance run of {{ `{{ $labels.template }}` }} failed: backup and restore are not proven on this version."
                         description: "Suite {{ `{{ $labels.suite }}` }}. Read the run's steps, its window and its checks on the Clusters page; whatever step failed, the run deleted both its clusters. The alert ends when a run passes."
                     - alert: InfraredInstallConformanceStale
-                      expr: time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]", suite="installs"}) > 60 * 3600
+                      expr: |-
+                        time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]", suite="installs"}) > 60 * 3600
+                        unless on (suite) infrared_conformance_suspended{job="infrared-operator", platform="[[ $platform ]]"} == 1
+                      keep_firing_for: 15m
                       labels:
                         severity: warning
                         infrared_platform: "true"
                         infrared_investigate: "false"
                       annotations:
                         summary: "No install conformance run of {{ `{{ $labels.template }}` }} has passed in 60 hours."
-                        description: "Suite {{ `{{ $labels.suite }}` }}, which runs every other day. Its runs fail, are refused by the monthly cap, are skipped while one still goes, or are suspended: read the suite on the Clusters page. The alert ends when a run passes."
+                        description: "Suite {{ `{{ $labels.suite }}` }}, which runs every other day. Its runs fail, are refused by the monthly cap, or are skipped while one still goes: read the suite on the Clusters page. The alert ends when a run passes."
                     # The copy of Grype's vulnerability database (workspace TODO
                     # 1117; README "An install's own alerts"): evidence Jobs and
                     # rescans import it only while it is at most 36 hours old,
@@ -1825,10 +1857,18 @@ spec:
           # Jobs, which a Cluster owns and keeps for a week, alert the same
           # way: a plan that timed out alerted for that week though the
           # Cluster's next plan and apply passed (saas, install-82zsb and
-          # install-xg2lr; workspace TODO 1045). No infrared_platform label and the Job's
-          # own namespace, so an org's Job takes the org's route, as the
-          # chart's did. The platform label keeps it to this install's own
-          # series.
+          # install-xg2lr; workspace TODO 1045). The platform label keeps it to
+          # this install's own series.
+          #
+          # One failure is one alert (workspace TODO 1418). The label jobs is
+          # the Job's name, less the time a CronJob ends it with, and for the
+          # Jobs the operator makes for each commit or each image, the summary
+          # videos, the Go build caches, the security evidence and its rescans,
+          # their kind alone. With an alert for each Job, one cause on one
+          # install opened 97 Incidents in two weeks, each investigated and
+          # each resolved only because the Job was deleted; replayed there, all
+          # the failed Jobs of those weeks open 21 where they opened 169. A
+          # run's step is left out: its run says that it failed.
           - apiVersion: operator.victoriametrics.com/v1beta1
             kind: VMRule
             metadata:
@@ -1840,23 +1880,39 @@ spec:
                   rules:
                     - alert: KubeJobFailed
                       expr: |-
-                        (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
-                        unless on (namespace, job_name)
-                          kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"}
-                        or
-                        (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
-                        and on (namespace, job_name)
-                        (
-                            max by (namespace, job_name, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"})
-                          == on (namespace, owner_name) group_left ()
-                            max by (namespace, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"})
+                        count by (namespace, jobs) (
+                          label_replace(
+                            label_replace(
+                              (
+                                (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
+                                unless on (namespace, job_name)
+                                  kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster|AgentWorkflowRun", platform="[[ $platform ]]"}
+                                or
+                                (kube_job_failed{job="kube-state-metrics", condition="true", platform="[[ $platform ]]"} > 0)
+                                and on (namespace, job_name)
+                                (
+                                    max by (namespace, job_name, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"})
+                                  == on (namespace, owner_name) group_left ()
+                                    max by (namespace, owner_name) (kube_job_status_start_time{job="kube-state-metrics", platform="[[ $platform ]]"} * on (namespace, job_name) group_left (owner_name) kube_job_owner{job="kube-state-metrics", owner_kind=~"CronJob|Cluster", platform="[[ $platform ]]"})
+                                )
+                              ),
+                              "jobs", "$1", "job_name", "(.+)"
+                            ),
+                            "jobs", "$1$2", "job_name", "(summary-video|go-cache|security-evidence|security-rescan)-.+|(.+)-[0-9]{8}"
+                          )
                         )
                       for: 15m
                       labels:
                         severity: warning
                       annotations:
-                        summary: Job failed to complete.
-                        description: "Job {{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.job_name }}` }} failed to complete. A CronJob's Job, or a Cluster's, alerts only while it is its owner's newest: the next run's start ends the alert."
+                        summary: "Job {{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.jobs }}` }} failed to complete."
+                        description: >-
+                          Failed now: {{ `{{ $value }}` }}, the newest{{ `{{ range query (printf "topk(3, max by (job_name) (kube_job_status_start_time{job=\"kube-state-metrics\", platform=\"[[ $platform ]]\", namespace=\"%s\", job_name=~\"%s(-.+)?\"} and on (namespace, job_name) kube_job_failed{job=\"kube-state-metrics\", condition=\"true\", platform=\"[[ $platform ]]\"} > 0))" $labels.namespace $labels.jobs) }} {{ . | label "job_name" }}{{ end }}` }}.
+                          A CronJob's Job, or a Cluster's, alerts only while it is its owner's newest: the next run's
+                          start ends the alert. One alert stands for every Job of a CronJob, and for every
+                          summary-video, go-cache, security-evidence and security-rescan Job of the namespace. A failed
+                          Job is deleted in time, which ends the alert though nothing is fixed: when it comes back, it is
+                          the same failure.
                     # KubeContainerWaiting, in place of the chart's
                     # (defaultRules, above): upstream's expression, less the
                     # pods that ended. A container of theirs waits for nothing.
@@ -1871,6 +1927,41 @@ spec:
                       annotations:
                         summary: Pod container waiting longer than 1 hour
                         description: "pod/{{ `{{ $labels.pod }}` }} in namespace {{ `{{ $labels.namespace }}` }} on container {{ `{{ $labels.container }}` }} has been in waiting state for longer than 1 hour. (reason: \"{{ `{{ $labels.reason }}` }}\") on cluster {{ `{{ $labels.cluster }}` }}."
+                    # A container killed for its memory three times or more in a
+                    # day (workspace TODO 1487). The chart's KubePodCrashLooping
+                    # wants 15 minutes of a crash loop, whose back-off is five at
+                    # most, so a container that runs for a while between two
+                    # kills never alerted: kpack's webhook on one install was
+                    # killed 46 times in two weeks, and nobody was told. The
+                    # count is a pod's restarts now less the fewest of the last
+                    # day, and not increase(): when kube-state-metrics moves to
+                    # another node every series starts anew, and increase() takes
+                    # the old restarts for new ones. One alert for each container
+                    # name of a namespace, so a workload's pods share an
+                    # Incident and its next pod opens no other. It ends by
+                    # itself when the pod is replaced, or when a day holds fewer
+                    # than three.
+                    - alert: KubeContainerOOMKilled
+                      expr: |-
+                        max by (namespace, container) (
+                          (
+                            max by (namespace, pod, container) (kube_pod_container_status_restarts_total{job="kube-state-metrics", platform="[[ $platform ]]"})
+                            - min by (namespace, pod, container) (min_over_time(kube_pod_container_status_restarts_total{job="kube-state-metrics", platform="[[ $platform ]]"}[1d]))
+                          ) >= 3
+                          and on (namespace, pod, container)
+                            kube_pod_container_status_last_terminated_reason{job="kube-state-metrics", reason="OOMKilled", platform="[[ $platform ]]"} > 0
+                        )
+                      labels:
+                        severity: warning
+                      annotations:
+                        summary: "{{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.container }}` }} is killed for its memory: {{ `{{ $value }}` }} restarts in a day."
+                        description: >-
+                          Last killed this way:{{ `{{ range query (printf "max by (pod) (kube_pod_container_resource_limits{job=\"kube-state-metrics\", resource=\"memory\", platform=\"[[ $platform ]]\", namespace=\"%s\", container=\"%s\"}) and on (pod) kube_pod_container_status_last_terminated_reason{job=\"kube-state-metrics\", reason=\"OOMKilled\", platform=\"[[ $platform ]]\", namespace=\"%s\", container=\"%s\"} > 0" $labels.namespace $labels.container $labels.namespace $labels.container) }} {{ . | label "pod" }} at its limit of {{ . | value | humanize1024 }}B;{{ else }} no memory limit is set, so its machine ran out;{{ end }}` }}
+                          look at what it held over the last days (container_memory_working_set_bytes) before changing
+                          anything. Near the limit from its start: the limit is too low, raise it where it is declared.
+                          Climbing until it is killed: something in it grows, and a higher limit only puts off the next
+                          kill. The alert ends by itself when the pod is replaced, or when a day holds fewer than three.
+                          If it comes back after a fix, the fix was not of the cause.
           # The Fleet dashboard (infrared-docs-internal ADR 0044, P10): every
           # platform's numbers side by side, hosted's own and each Mac's stack
           # that pushes to this store through infrared-api's write path, by the
