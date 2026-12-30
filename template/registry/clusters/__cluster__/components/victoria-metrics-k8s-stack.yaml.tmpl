@@ -1871,6 +1871,41 @@ spec:
                       annotations:
                         summary: Pod container waiting longer than 1 hour
                         description: "pod/{{ `{{ $labels.pod }}` }} in namespace {{ `{{ $labels.namespace }}` }} on container {{ `{{ $labels.container }}` }} has been in waiting state for longer than 1 hour. (reason: \"{{ `{{ $labels.reason }}` }}\") on cluster {{ `{{ $labels.cluster }}` }}."
+                    # A container killed for its memory three times or more in a
+                    # day (workspace TODO 1487). The chart's KubePodCrashLooping
+                    # wants 15 minutes of a crash loop, whose back-off is five at
+                    # most, so a container that runs for a while between two
+                    # kills never alerted: kpack's webhook on one install was
+                    # killed 46 times in two weeks, and nobody was told. The
+                    # count is a pod's restarts now less the fewest of the last
+                    # day, and not increase(): when kube-state-metrics moves to
+                    # another node every series starts anew, and increase() takes
+                    # the old restarts for new ones. One alert for each container
+                    # name of a namespace, so a workload's pods share an
+                    # Incident and its next pod opens no other. It ends by
+                    # itself when the pod is replaced, or when a day holds fewer
+                    # than three.
+                    - alert: KubeContainerOOMKilled
+                      expr: |-
+                        max by (namespace, container) (
+                          (
+                            max by (namespace, pod, container) (kube_pod_container_status_restarts_total{job="kube-state-metrics", platform="[[ $platform ]]"})
+                            - min by (namespace, pod, container) (min_over_time(kube_pod_container_status_restarts_total{job="kube-state-metrics", platform="[[ $platform ]]"}[1d]))
+                          ) >= 3
+                          and on (namespace, pod, container)
+                            kube_pod_container_status_last_terminated_reason{job="kube-state-metrics", reason="OOMKilled", platform="[[ $platform ]]"} > 0
+                        )
+                      labels:
+                        severity: warning
+                      annotations:
+                        summary: "{{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.container }}` }} is killed for its memory: {{ `{{ $value }}` }} restarts in a day."
+                        description: >-
+                          Last killed this way:{{ `{{ range query (printf "max by (pod) (kube_pod_container_resource_limits{job=\"kube-state-metrics\", resource=\"memory\", platform=\"[[ $platform ]]\", namespace=\"%s\", container=\"%s\"}) and on (pod) kube_pod_container_status_last_terminated_reason{job=\"kube-state-metrics\", reason=\"OOMKilled\", platform=\"[[ $platform ]]\", namespace=\"%s\", container=\"%s\"} > 0" $labels.namespace $labels.container $labels.namespace $labels.container) }} {{ . | label "pod" }} at its limit of {{ . | value | humanize1024 }}B;{{ else }} no memory limit is set, so its machine ran out;{{ end }}` }}
+                          look at what it held over the last days (container_memory_working_set_bytes) before changing
+                          anything. Near the limit from its start: the limit is too low, raise it where it is declared.
+                          Climbing until it is killed: something in it grows, and a higher limit only puts off the next
+                          kill. The alert ends by itself when the pod is replaced, or when a day holds fewer than three.
+                          If it comes back after a fix, the fix was not of the cause.
           # The Fleet dashboard (infrared-docs-internal ADR 0044, P10): every
           # platform's numbers side by side, hosted's own and each Mac's stack
           # that pushes to this store through infrared-api's write path, by the

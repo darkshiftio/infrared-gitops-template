@@ -2087,6 +2087,19 @@ pod whose init container failed keeps its other containers in
 namespace (`builds-<org>`) go to the receiver `none`: a failed build's pod
 stays in `Init:Error`, and the Build reports the failure to the org.
 
+`infrared-kubernetes` adds one alert the chart has no like of:
+`KubeContainerOOMKilled` (warning; workspace TODO 1487), for a container
+restarted three times or more in a day whose last end was `OOMKilled`. The
+chart's `KubePodCrashLooping` wants 15 minutes of a crash loop, and its back-off
+is five at most, so a container that runs for a while between two kills never
+alerted. It counts a pod's restarts now less the fewest of the last day, since
+`increase()` takes a move of kube-state-metrics to another node for restarts.
+There is one alert for each container name of a namespace, so a workload's pods
+share an Incident and the next pod of a rollout opens no other. Its description
+names the pods last killed this way, each with its memory limit. It ends by
+itself when the pod is replaced, or when a day holds fewer than three. An org's
+own containers take the org's route.
+
 ### Slack
 
 With `.AlertsSlack` (the operator's `INFRARED_ALERTS_SLACK`, the Infrared

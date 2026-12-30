@@ -5391,25 +5391,28 @@ fi
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
 # selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 25 lines that go
+# writes-failing rule alone. Text first, comments aside: the 29 lines that go
 # are the label, the twelve rules' expressions, the seven lines of the copy of
-# Grype's database's since and cost that query the store, and the five lines
-# of infrared-kubernetes's KubeJobFailed that name the platform; then the
-# values as JSON with those taken out or put back, equal.
+# Grype's database's since and cost that query the store, the five lines of
+# infrared-kubernetes's KubeJobFailed that name the platform, and the four of
+# its KubeContainerOOMKilled (three of its expression, one of its
+# description); then the values as JSON with those taken out or put back,
+# equal.
 "$work/render" -out "$work/plane-on" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/telemetry-metrics.json" >/dev/null
 "$work/render" -out "$work/plane-off" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/stores.json" >/dev/null
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 25 ] \
-  && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query ".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 29 ] \
+  && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
           | .extraObjects |= map(if .kind == "VMRule" and .metadata.name == "infrared-platform"
               then .spec.groups[0].rules |= (map(select(.alert != "InfraredTelemetryWritesFailing")) | map(.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
                 | map(if .annotations then .annotations |= map_values(gsub("platform=\\\\\"demo-mac\\\\\""; "platform=\\\"demo-pn\\\"")) else . end))
               elif .kind == "VMRule" and .metadata.name == "infrared-kubernetes"
-              then .spec.groups[0].rules |= map(.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
+              then .spec.groups[0].rules |= map((.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
+                | .annotations |= map_values(gsub("platform=\\\\\"demo-mac\\\\\""; "platform=\\\"demo-pn\\\"")))
               else . end)')" = "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-off/$plane_app" | jq -c -S .)" ] \
   && [ "$(sel "$work/plane-off/$plane_app" '.spec.source.helm.valuesObject.vmagent | has("additionalRemoteWrites")')" = false ]; then
   ok "plane-off: without a telemetry URL the stack is the one with it, but for the remote write, the platform name and the writes-failing rule"
@@ -5567,6 +5570,23 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
       && waiting_right "$work/vmks-gke.yaml" && waiting_right "$work/vmks.yaml" \
       && ok "gcs-gke: the chart's KubeContainerWaiting is off; infrared-kubernetes fires it for a pod that has not ended, on GKE and elsewhere" \
       || bad "gcs-gke: KubeContainerWaiting is not replaced: $(waiting_off "$work/vmks-gke.yaml") / $(waiting_rule "$work/vmks-gke.yaml")"
+    # KubeContainerOOMKilled (workspace TODO 1487): three restarts in a day,
+    # the last end OOMKilled, counted so that a move of kube-state-metrics is
+    # none (no increase()), one alert for each container name of a namespace,
+    # on this install's own series, for an org's route as for the install's.
+    oom_rule() { yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-kubernetes") | .spec.groups[0].rules[] | select(.alert == "KubeContainerOOMKilled")' "$1"; }
+    oom_right() { jq -e --arg p "$2" '(.expr | (startswith("max by (namespace, container) (") and contains("min_over_time(kube_pod_container_status_restarts_total{") and contains("[1d]")
+        and contains(") >= 3\n") and contains("and on (namespace, pod, container)") and contains("reason=\"OOMKilled\"") and (contains("increase(") | not)
+        and ([scan("platform=\"" + $p + "\"")] | length) == 3))
+      and (has("for") | not) and .labels == {"severity": "warning"}
+      and (.annotations.summary | contains("{{ $labels.namespace }}/{{ $labels.container }}"))
+      and (.annotations.description | contains("kube_pod_container_resource_limits") and contains("humanize1024") and contains("{{ else }}"))' <<<"$(oom_rule "$1")" >/dev/null; }
+    oom_platform() { yq -r '.vmagent.spec.externalLabels.platform' "$1"; }
+    if oom_right "$work/vmks-gke.yaml" "$(oom_platform "$work/vmks-gke-values.yaml")" && oom_right "$work/vmks.yaml" "$(oom_platform "$work/vmks-values.yaml")"; then
+      ok "gcs-gke: infrared-kubernetes alerts on a container killed for its memory three times in a day, one alert for each container name of a namespace, on GKE and elsewhere"
+    else
+      bad "gcs-gke: KubeContainerOOMKilled is missing or wrong: $(oom_rule "$work/vmks-gke.yaml") / $(oom_rule "$work/vmks.yaml")"
+    fi
     # Four of the chart's rules wait longer than upstream before firing; the
     # sync job puts spec.for over upstream's for.
     rule_for() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
