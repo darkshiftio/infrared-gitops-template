@@ -397,6 +397,8 @@
 #     registry's stale upload sessions where they are and the sweep deletes
 #     them and nothing else, and the path rules, purges and log prune as the
 #     operator's contract says
+#   - kpack (workspace TODO 1053): the build is the vendored release with its
+#     webhook's memory limit at 512Mi, and nothing else changed
 #   - kubeconform accepts all of it (-strict; CRD kinds are checked against the
 #     public CRDs-catalog schemas, Agent Substrate's against its vendored CRDs,
 #     and kinds neither has are skipped)
@@ -3074,6 +3076,18 @@ done <<<"$lane_groups"
 [ -z "$lane_strays" ] \
   && ok "api-priority: the rule names $(grep -c . <<<"$lane_groups") namespaces, each one an Application deploys into, never every service account" \
   || bad "api-priority: the rule names$lane_strays, which is no namespace of the platform's"
+
+# --- kpack is upstream's release, less one limit --------------------------------------
+# One variant's, for every other builds the same: what kustomize builds is the
+# vendored release with the webhook's memory limit raised, and nothing else.
+kpack_objects() { yq -N -o json -I0 '.' "$1" | jq -S -c "$2" | sort; }
+kpack_raised='if .kind == "Deployment" and .metadata.name == "kpack-webhook"
+  then (.spec.template.spec.containers[] | select(.name == "webhook") | .resources.limits.memory) = "512Mi" else . end'
+kpack_diff="$({ diff <(kpack_objects "$work/k3s/components/kpack/release.yaml" "$kpack_raised") <(kpack_objects "$work/k3s-built/kpack.yaml" .) || true; } \
+  | sed -n 's/^[<>] //p' | jq -r '.kind + "/" + .metadata.name' | sort -u | tr '\n' ' ')"
+[ -z "$kpack_diff" ] \
+  && ok "kpack: the build is the vendored release with the webhook's memory limit at 512Mi, and nothing else changed" \
+  || bad "kpack: the build is not the vendored release with the webhook's memory limit at 512Mi: $kpack_diff"
 
 # --- Traefik renders what it rendered before ----------------------------------------
 # An Installation on Traefik may carry previews settings by hand (infrared-mgmt

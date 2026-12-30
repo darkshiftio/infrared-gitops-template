@@ -1,6 +1,30 @@
 # kpack, the in-cluster image builder (wave 25). Verbatim upstream release,
-# vendored by scripts/vendor-kpack.sh (kpack v0.18.0).
+# vendored by scripts/vendor-kpack.sh (kpack v0.18.0): release.yaml stays
+# upstream's bytes, and kustomize patches it as it builds.
+#
+# The webhook's memory limit is 512Mi, where upstream's is 200Mi. On a busy
+# control plane it holds about 180Mi at rest, so a burst of calls took it past
+# 200Mi and it was killed. While it is away the API server refuses every write
+# of a kpack object, a new build's included: both its webhooks fail closed.
+#
+# The patch names its Deployment and no target, so a kpack bump that renames it
+# fails the build rather than patching nothing.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - release.yaml
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: kpack-webhook
+        namespace: kpack
+      spec:
+        template:
+          spec:
+            containers:
+              - name: webhook
+                resources:
+                  limits:
+                    memory: 512Mi
