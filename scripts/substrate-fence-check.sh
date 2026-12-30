@@ -9,8 +9,9 @@
 #
 #   1. from a pod in an organization's namespace (the first labelled
 #      infrared.darkshift.io/org, or the one named), which first reaches the
-#      Kubernetes API, so its network works: a connection to the API or to the
-#      router, refused by the NetworkPolicies (it never opens);
+#      Kubernetes API or, where Infrared's own fence of the namespace keeps it
+#      from that, an address outside, so its network works: a connection to the
+#      API or to the router, refused by the NetworkPolicies (it never opens);
 #   2. the same from a pod in ate-workers, the namespace the worker pods run in:
 #      what an actor that broke out of its sandbox would have;
 #   3. from a Job in ate-system that the NetworkPolicies admit (labelled
@@ -62,6 +63,8 @@ probe_script='
 rc=0
 if nc -z -w 5 kubernetes.default.svc 443; then
   echo "  control: kubernetes.default.svc:443 answers from here"
+elif nc -z -w 5 registry.k8s.io 443; then
+  echo "  control: registry.k8s.io:443 answers from here (the Kubernetes API does not: the namespace is fenced)"
 else
   echo "  FAIL  control: this pod reaches nothing, so a refusal proves nothing"
   rc=1
