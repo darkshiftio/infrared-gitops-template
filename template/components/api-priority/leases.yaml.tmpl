@@ -1,0 +1,98 @@
+# =============================================================================
+# controllers-leader-election: a lane at the Kubernetes API for the leases of
+# the platform's controllers.
+# =============================================================================
+# The API server sorts requests into lanes, each with a share of what it runs
+# at once (API Priority and Fairness). Kubernetes keeps one for leader
+# election, but only kube-system's accounts may use it. Every other account's
+# lease renewals wait in workload-low, behind whatever else is asked there: a
+# few long lists fill it, a controller that has not renewed for ten seconds
+# gives up its lease and exits, and what it reads again as it starts fills the
+# lane further.
+#
+# So these accounts' lease requests, and nothing else of theirs, get a lane of
+# our own, the same size as Kubernetes' own `leader-election` (10 shares, about
+# one in twenty-five). Not that one itself: GKE refuses a FlowSchema that names
+# it. ByUser gives each controller its turn, so none can crowd out the others.
+#
+# The rule names the platform's namespaces and never all of
+# `system:serviceaccounts`: a pod of an org or an agent could then fill this
+# lane too. A namespace the install does not have matches nobody. A component
+# that elects a leader in another namespace adds its own here.
+#
+# The lane comes first: GKE refuses a FlowSchema whose lane does not exist yet.
+# =============================================================================
+apiVersion: flowcontrol.apiserver.k8s.io/v1
+kind: PriorityLevelConfiguration
+metadata:
+  name: controllers-leader-election
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  type: Limited
+  limited:
+    nominalConcurrencyShares: 10
+    lendablePercent: 0
+    limitResponse:
+      type: Queue
+      queuing:
+        queues: 16
+        handSize: 4
+        queueLengthLimit: 50
+---
+apiVersion: flowcontrol.apiserver.k8s.io/v1
+kind: FlowSchema
+metadata:
+  name: controllers-leader-election
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  priorityLevelConfiguration:
+    name: controllers-leader-election
+  # After Kubernetes' own rule for leader election (100), long before the one
+  # that takes every service account (9000).
+  matchingPrecedence: 200
+  distinguisherMethod:
+    type: ByUser
+  rules:
+    - subjects:
+        - kind: Group
+          group:
+            name: system:serviceaccounts:cert-manager
+        - kind: Group
+          group:
+            name: system:serviceaccounts:cnpg-system
+        - kind: Group
+          group:
+            name: system:serviceaccounts:envoy-gateway-system
+        - kind: Group
+          group:
+            name: system:serviceaccounts:[[ .InfraredNamespace ]]
+        - kind: Group
+          group:
+            name: system:serviceaccounts:kpack
+        - kind: Group
+          group:
+            name: system:serviceaccounts:monitoring
+        - kind: Group
+          group:
+            name: system:serviceaccounts:origin-ca-issuer
+        - kind: Group
+          group:
+            name: system:serviceaccounts:podcertificate-controller-system
+        # Postgres's own instances: the primary holds a lease too.
+        - kind: Group
+          group:
+            name: system:serviceaccounts:stores
+        - kind: Group
+          group:
+            name: system:serviceaccounts:tenant-stores
+      resourceRules:
+        - apiGroups: ["coordination.k8s.io"]
+          resources: ["leases"]
+          verbs: ["get", "create", "update", "patch"]
+          namespaces: ["*"]

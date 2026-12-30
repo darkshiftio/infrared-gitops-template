@@ -29,9 +29,11 @@ registry/clusters/[[ .ClusterName ]]/
   components/              one Application per component, in sync-wave order
   values/infrared.yaml     yours, optional: values for the Infrared chart (see "Configuring Infrared")
 components/
+  api-priority/            the lane at the Kubernetes API the platform's controllers renew their leases in
   appprojects/             AppProjects platform and infrared
   argocd/                  Argo CD, vendored and pinned; Argo CD manages itself from here
   builds/                  kpack builder and build credentials[[ if not .BuildRegistry ]] (off: no build registry)[[ end ]]
+  cluster-dns/             a budget for the cluster's own DNS, for Google Cloud
 [[- if $codeIndex ]]
   code-index/              Infrared's code index: Zoekt and the code service, the cache on the pod's own disk
 [[- end ]]
@@ -85,6 +87,12 @@ products/                  yours: one directory per product (see "Products")
 | Wave | Application | What |
 |---|---|---|
 | 0 | `appprojects` | AppProjects `platform` and `infrared` |
+[[- if not (contains " api-priority " $disabled) ]]
+| 1 | `api-priority` | A lane of their own at the Kubernetes API for the leases of the platform's controllers |
+[[- end ]]
+[[- if and (eq .Cloud "gcp") (not (contains " cluster-dns " $disabled)) ]]
+| 1 | `cluster-dns` | A budget for the cluster's own DNS: one copy stays up while machines are replaced |
+[[- end ]]
 [[- if not (contains " cert-manager " $disabled) ]]
 | 10 | `cert-manager` | cert-manager, CRDs included |
 [[- end ]]
@@ -225,6 +233,13 @@ private ingress alone: the edge keeps the name off (the Installation's
 Everything else is reached by port-forward.
 [[- else ]]
 Everything is reached by port-forward; nothing is exposed.
+[[- end ]]
+[[- if .VisitorLimit.Header ]]
+
+One visitor may make [[ .VisitorLimit.Zones ]] requests a minute to one site[[ if $infrared ]], [[ .VisitorLimit.Infrared ]] to Infrared's own name,[[ end ]] in
+each Envoy of the edge, which tells visitors apart by the header `[[ .VisitorLimit.Header ]]`.
+[[ if .VisitorLimit.Count ]]Past that they are counted and still answered.[[ else ]]Past that the edge answers 429.[[ end ]] The setting is the chart's
+`edge.visitorLimit`, in the install's values.
 [[- end ]]
 
 ```bash

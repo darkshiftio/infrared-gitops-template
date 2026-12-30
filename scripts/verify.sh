@@ -21,6 +21,10 @@
 #     pin as the first numeric targetRevision) and the org's values file from
 #     this repo as $values; nothing renders into the org's values/ directory
 #   - every kustomization under components/ that holds objects builds
+#   - the controllers' lane at the Kubernetes API (components/api-priority): the
+#     lane comes before the rule that names it, is not one of Kubernetes' own,
+#     and takes the Lease requests of the platform's namespaces alone, each one
+#     some Application deploys into, never every service account's
 #   - builds: with a build registry the Application, builder and credential
 #     jobs are there (ECR login only for an ECR registry); without one no file
 #     of it holds an object
@@ -75,11 +79,28 @@
 #     X-Infrared-Edge-Proof from the Secret's key credential over any copy, in
 #     wave -1 and pruned last; no filter on that rule removes the header; the
 #     rest goes to the UI as before; the ClientTrafficPolicy edge strips a
-#     client's copy before routing and holds nothing else; the edge's wait
-#     asks for both kinds' CRDs; the field changes only the edge's routes,
-#     gateway and wait and the README; without it no gateway variant has a
-#     filter, a policy or a second rule; and hack/render refuses it without a
+#     client's copy before routing and holds the removals alone; the edge's
+#     wait asks for the filter's CRD; the field changes only the edge's
+#     routes, gateway and wait and the README; without it no gateway variant
+#     has a filter or a second rule; and hack/render refuses it without a
 #     gateway edge or an Infrared host, and with a name no Secret takes
+#   - every gateway edge's ClientTrafficPolicy edge strips a client's
+#     X-Infrared-Checked before routing, on every listener, and its wait asks
+#     for the kind's CRD
+#   - how often one visitor may ask (VisitorLimit), behind a tunnel with
+#     Infrared's own name on the edge, and counted alone with that name kept
+#     off: the BackendTrafficPolicy edge keeps no request timeout and holds
+#     each value of the header to the zones' figure a minute, the addresses
+#     in Spare left out; edge-infrared holds the listener infrared-https to
+#     Infrared's figure, only where the edge serves that name; Envoy's own 429
+#     is put in words and an app's is not; Envoy counts before the sign-in
+#     check; the field changes only the edge's gateway and the README, and
+#     with ZoneEdges the zone edge's gateway too; without it no gateway
+#     variant has a limit, that second policy or an order of filters; and
+#     hack/render refuses it without a gateway edge, on the private edge, and
+#     with a header, a figure or an expression the edge could not take
+#   - a workload cluster's own edge has no request timeout either, with the
+#     limit and without
 #   - a tunnel beside the nodes' own ports (TunnelMode beside,
 #     infrared-docs-internal ADR 0090, workspace TODO 745): the edge renders
 #     as without a tunnel (host ports, the Origin CA, external-dns, the origin
@@ -201,7 +222,9 @@
 #     code-index under Pod Security restricted); one replica replaced not
 #     rolled, both containers not root on a read-only filesystem, the image the
 #     pin names, the cache on an emptyDir, its settings and credential Secrets
-#     and its sources ConfigMap optional; the Service code-index on 8080; a
+#     and its sources ConfigMap optional, the install's own token and mirrors
+#     (code-index-git-credentials) beside the App, optional, four keys of it
+#     and no more; the Service code-index on 8080; a
 #     NetworkPolicy that admits
 #     infrared-api's pods alone; its record and its GitHub App copied from the
 #     install's infrared-platform-tokens through infrared-platform, which then
@@ -257,7 +280,8 @@
 #     the same but for that, byte for byte. On every install: VMSingle's caps
 #     on labels a series and new series an hour and a day; the Alertmanager's
 #     root route to the API's platform receiver with the operator's token
-#     mounted, which the org routes merge into, and a builds namespace's
+#     mounted, which the org routes merge into, an alert about an org's own
+#     namespace and no Product kept on it, and a builds namespace's
 #     waiting or unready pods routed to none; the VMRule infrared-platform
 #     (the API, the operator, the store, the conformance runs, and with a URL
 #     the writes), every rule with severity and infrared_platform and none
@@ -376,6 +400,8 @@
 #     registry's stale upload sessions where they are and the sweep deletes
 #     them and nothing else, and the path rules, purges and log prune as the
 #     operator's contract says
+#   - kpack (workspace TODO 1053): the build is the vendored release with its
+#     webhook's memory limit at 512Mi, and nothing else changed
 #   - kubeconform accepts all of it (-strict; CRD kinds are checked against the
 #     public CRDs-catalog schemas, Agent Substrate's against its vendored CRDs,
 #     and kinds neither has are skipped)
@@ -525,6 +551,13 @@ yq -p json -o json '. + {"PrivateEdge": true}' "$work/gateway.json" >"$work/edge
 yq -p json -o json '. + {"PrivateEdge": true}' "$work/gateway-split.json" >"$work/edge-private-split.json"
 yq -p json -o json '. + {"PrivateEdge": true}' "$work/private.json" >"$work/edge-private-signin.json"
 yq -p json -o json '. + {"PrivateEdge": true}' "$work/gateway-proof.json" >"$work/edge-private-proof.json"
+# How often one visitor may ask, as the operator hands it: behind the tunnel,
+# with addresses that are never counted; and counted alone, with Infrared's name
+# kept off the edge.
+visitor_limit='{"Header": "CF-Connecting-IP", "Infrared": 600, "Zones": 1200, "Spare": "192[.]0[.]2[.][0-9]+|203[.]0[.]113[.]7"}'
+yq -p json -o json '. + {"VisitorLimit": '"$visitor_limit"'}' "$work/tunnel-proof.json" >"$work/tunnel-limit.json"
+yq -p json -o json '. + {"VisitorLimit": {"Header": "X-Real-IP", "Infrared": 600, "Zones": 300, "Count": true}}' \
+  "$work/beside-private.json" >"$work/private-count.json"
 
 # The stores variant: the gateway's Data plus the platform's own stores, on
 # Linode, with Infisical left out, the stores backed up outside, and Gitea as
@@ -682,6 +715,8 @@ variants=(
   "edge-private-split demo-es k3s - -data $work/edge-private-split.json"
   "edge-private-signin demo-ei k3s - -data $work/edge-private-signin.json"
   "edge-private-proof demo-eo k3s - -data $work/edge-private-proof.json"
+  "tunnel-limit demo-tl k3s - -data $work/tunnel-limit.json"
+  "private-count demo-pc k3s - -data $work/private-count.json"
   "stores demo-st k3s - -data $work/stores.json"
   "stores-plain demo-sp k3s - -stores"
   "stores-backup demo-sb k3s - -stores -backup {\"bucket\":\"$backup_bucket\"}"
@@ -908,12 +943,12 @@ for v in "${variants[@]}"; do
       || bad "$variant: VMSingle's caps are missing or wrong: $(sel "$vm_app" "$vo.vmsingle.spec.extraArgs | tojson")"
     if [ "$(sel "$vm_app" "$vo.alertmanager | .config.route.receiver + \" \" + .config.receivers[0].name + \" \" + .config.receivers[0].webhook_configs[0].url + \" \" + (.config.receivers[0].webhook_configs[0].send_resolved | tostring) + \" \" + .config.receivers[0].webhook_configs[0].http_config.authorization.type + \" \" + .config.receivers[0].webhook_configs[0].http_config.authorization.credentials_file + \" \" + (.spec.secrets | join(\",\"))")" \
         = "infrared-platform infrared-platform http://infrared-api.infrared.svc:8080/v1/webhooks/alertmanager/_platform true Bearer /etc/vm/secrets/infrared-alert-webhook/token infrared-alert-webhook" ] \
-      && [ "$(sel "$vm_app" "$vo.alertmanager.config | (.route.group_by | join(\",\")) + \" \" + .route.group_wait + \" \" + .route.group_interval + \" \" + .route.repeat_interval + \" \" + (.receivers | length | tostring) + \" \" + ((.route.routes // []) | length | tostring)")" = "alertname,severity 30s 5m 4h 2 6" ] \
+      && [ "$(sel "$vm_app" "$vo.alertmanager.config | (.route.group_by | join(\",\")) + \" \" + .route.group_wait + \" \" + .route.group_interval + \" \" + .route.repeat_interval + \" \" + (.receivers | length | tostring) + \" \" + ((.route.routes // []) | length | tostring)")" = "alertname,severity 30s 5m 4h 2 7" ] \
       && [ "$(sel "$vm_app" "$vo.alertmanager.config | [.route.routes[] | .receiver + \" \" + (.matchers | join(\",\"))] + [.receivers[1].name + \" \" + (.receivers[1] | length | tostring)] | join(\";\")")" \
-        = 'none alertname=~"Watchdog|InfoInhibitor";none severity=~"info|none";none alertname=~"KubeContainerWaiting|KubePodNotReady",namespace=~"builds|builds-.*";none alertname="KubePersistentVolumeFillingUp",namespace=~"builds|builds-.*|infrared-builds",persistentvolumeclaim=~".+-cache";none alertname="ScrapePoolHasNoTargets",scrape_job=~"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*";none alertname="ScrapePoolHasNoTargets",scrape_job=~"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*";none 1' ] \
+        = 'none alertname=~"Watchdog|InfoInhibitor";none severity=~"info|none",infrared_product="";none alertname=~"KubeContainerWaiting|KubePodNotReady",namespace=~"builds|builds-.*";none alertname="KubePersistentVolumeFillingUp",namespace=~"builds|builds-.*|infrared-builds",persistentvolumeclaim=~".+-cache";none alertname="ScrapePoolHasNoTargets",scrape_job=~"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*";none alertname="ScrapePoolHasNoTargets",scrape_job=~"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*";infrared-platform namespace=~"ir-org-.+",infrared_product="";none 1' ] \
       && [ "$(sel "$vm_app" "$vo.alertmanager.config.inhibit_rules | [.[] | (.source_matchers | join(\",\")) + \" > \" + (.target_matchers | join(\",\")) + \" = \" + ((.equal // []) | join(\",\"))] | join(\";\")")" \
         = 'alertname="TargetDown" > alertname=~"TooManyScrapeErrors|TooManyLogs",job=~"vmagent.*" = ;alertname="KubeDeploymentReplicasMismatch" > alertname="KubePodNotReady" = namespace' ]; then
-      ok "$variant: the Alertmanager's root route takes the install's own alerts to the API's platform receiver, the operator's token mounted, and Watchdog, InfoInhibitor, info alerts, a builds namespace's waiting or unready pods, a full build cache and a pool empty by design (scrape-proof, cadvisor-spot, zone-apps) to none; TargetDown mutes vmagent's scrape errors and warn logs, and a Deployment short of replicas its namespace's unready pods"
+      ok "$variant: the Alertmanager's root route takes the install's own alerts to the API's platform receiver, the operator's token mounted, one about an org's own namespace and no Product among them, and Watchdog, InfoInhibitor, info alerts about no Product, a builds namespace's waiting or unready pods, a full build cache and a pool empty by design (scrape-proof, cadvisor-spot, zone-apps) to none; TargetDown mutes vmagent's scrape errors and warn logs, and a Deployment short of replicas its namespace's unready pods"
     else
       bad "$variant: the Alertmanager's root route or its receiver is wrong: $(sel "$vm_app" "$vo.alertmanager | tojson")"
     fi
@@ -922,6 +957,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredConformanceRunStuck:warning InfraredTemplateConformanceStale:warning"
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
+    want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning"
     [ -n "$tele_url" ] && want_rules="$want_rules InfraredTelemetryWritesFailing:warning"
     if [ "$(jq -r '[.spec.groups[0].rules[] | .alert + ":" + .labels.severity] | join(" ")' <<<"$vmrule_json")" = "$want_rules" ] \
       && jq -e '[.spec.groups[0].rules[] | select(.labels.infrared_platform != "true" or has("labels") and (.labels | has("infrared_product")))] | length == 0' <<<"$vmrule_json" >/dev/null \
@@ -944,15 +980,21 @@ for v in "${variants[@]}"; do
     # the template and the suite through the chart's tpl. eks-1125-1500, which
     # started at 15:00:12 UTC on 2026-11-25 and stood in its deletion for a
     # day, had the default 90 minutes: the stuck alert fires on it by 17:01.
+    # The two on no pass leave out a suite that is suspended, and they and the
+    # failed run's hold for 15 minutes without the operator's series, which each
+    # of its restarts drops (workspace TODO 1442).
     # Install conformance's suite, installs (infrared-docs-internal ADR 0100),
     # runs every other day: the 36 hours leave it out, and it has its own, a
     # failed last run and no pass in 60 hours. Each of the four carries
     # infrared_investigate "false": a person reads it, and no agent
-    # investigates (the owner's answer to ADR 0100's question 8).
+    # investigates (the owner's answer to ADR 0100's question 8). Eight rules
+    # carry it and no more: these, the copy of Grype's database's two and the
+    # object store's disks' two.
     want_stuck="max by (suite, template) (infrared_conformance_run_overdue_seconds{job=\"infrared-operator\", platform=\"$want_platform\"}) > 1800"
-    want_stale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite!=\"installs\"}) > 36 * 3600"
+    want_due=$'\n'"unless on (suite) infrared_conformance_suspended{job=\"infrared-operator\", platform=\"$want_platform\"} == 1"
+    want_stale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite!=\"installs\"}) > 36 * 3600$want_due"
     want_failed="max by (suite, template) (infrared_conformance_last_result{job=\"infrared-operator\", platform=\"$want_platform\", suite=\"installs\"}) == 0"
-    want_istale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite=\"installs\"}) > 60 * 3600"
+    want_istale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite=\"installs\"}) > 60 * 3600$want_due"
     conformance_rules="$(jq -c '[.spec.groups[0].rules[] | select(.alert | test("^Infrared(ConformanceRunStuck|TemplateConformanceStale|InstallConformanceFailed|InstallConformanceStale)$"))]' <<<"$vmrule_json")"
     stuck_after="$(jq -r '.[0].expr | capture("> (?<s>[0-9]+)$").s // ""' <<<"$conformance_rules" 2>/dev/null || true)"
     if [ "$(jq -r '[.[] | .alert + " " + .expr] | join("\n")' <<<"$conformance_rules")" \
@@ -960,9 +1002,10 @@ for v in "${variants[@]}"; do
       && jq -e 'all(.[]; (has("for") | not) and (.expr | contains("absent") | not) and .labels.infrared_investigate == "false"
           and (.annotations.summary | contains("{{ `{{ $labels.template }}` }}"))
           and (.annotations.description | contains("{{ `{{ $labels.suite }}` }}")))' <<<"$conformance_rules" >/dev/null \
-      && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 6' <<<"$vmrule_json" >/dev/null \
+      && [ "$(jq -c 'map(.keep_firing_for)' <<<"$conformance_rules")" = '[null,"15m","15m","15m"]' ] \
+      && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 8' <<<"$vmrule_json" >/dev/null \
       && [ -n "$stuck_after" ] && [ $((12 + 90 * 60 + stuck_after)) -le $((121 * 60)) ]; then
-      ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs, and for installs a failed last run and no pass in 60 hours; each not investigated; a series no run has written alerts nothing"
+      ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs, and for installs a failed last run and no pass in 60 hours, never of a suspended suite; the last three hold 15 minutes without the series; each not investigated; a series no run has written alerts nothing"
     else
       bad "$variant: the conformance runs' alerts are wrong: $conformance_rules"
     fi
@@ -1076,7 +1119,7 @@ for v in "${variants[@]}"; do
   edge="$(sed -n -E 's/.*-edge ([^ ]+).*/\1/p' <<<"${extra:-}")"
   stores=false cloud="" backup="" endpoint="" region="" provider="" domain="" host="" token_key="" disabled="[]"
   tunnel_id="" tunnel_key="" custom=false proof="" tunnel_mode="" publish=false private=false tunnel_hosts="" tunnel_hosts_json="[]"
-  edge_private=false
+  edge_private=false limit=null
   forge="$(sed -n -E 's/.*-forge ([^ ]+).*/\1/p' <<<"${extra:-}")"
   grep -qw -- -stores <<<"${extra:-}" && stores=true
   capable=false
@@ -1107,6 +1150,7 @@ for v in "${variants[@]}"; do
     publish="$(jq -r '.TunnelPublish // false' "$data_file")"
     private="$(jq -r '.SignInPrivate // false' "$data_file")"
     edge_private="$(jq -r '.PrivateEdge // false' "$data_file")"
+    limit="$(jq -c '.VisitorLimit // null' "$data_file")"
     tunnel_hosts="$(jq -r '(.TunnelHostnames // []) | join(" ")' "$data_file")"
     tunnel_hosts_json="$(jq -c '.TunnelHostnames // []' "$data_file")"
     disabled="$(yq -p json -o json -I0 '.Disabled // []' "$data_file")"
@@ -1824,8 +1868,8 @@ for v in "${variants[@]}"; do
     # header from the Secret's key credential over any copy; no filter removes
     # it (a route's own removal runs after the injection); the rest goes to
     # the UI as before; the ClientTrafficPolicy edge strips a client's copy
-    # before routing and holds nothing else; and the edge waits for both
-    # kinds' CRDs. Without it, none of them.
+    # before routing; and the edge waits for the filter's CRD. Without it,
+    # none of them.
     proof_route="$(one_doc "$e" HTTPRoute infrared)"
     proof_filter="$(one_doc "$e" HTTPRouteFilter infrared-edge-proof)"
     proof_policy="$(one_doc "$e" ClientTrafficPolicy edge)"
@@ -1841,20 +1885,55 @@ for v in "${variants[@]}"; do
           + " " + (.spec.credentialInjection.credential.valueRef | .group + "/" + .kind + "/" + .name + "/" + (.namespace // "-"))
           + " " + (.spec | keys | join(",")) + " " + (.spec.credentialInjection | keys | join(","))')" \
           = "infrared -1 PruneLast=true X-Infrared-Edge-Proof true /Secret/$proof/- credentialInjection credential,header,overwrite" ] \
-        && [ "$(of "$proof_policy" '.metadata.namespace + " " + .metadata.annotations["argocd.argoproj.io/sync-wave"]
-          + " " + ([.spec.targetRefs[] | .group + "/" + .kind + "/" + .name + "/" + (.sectionName // "-")] | join(","))
-          + " " + (.spec | keys | join(",")) + " " + (.spec.headers | keys | join(",")) + " " + (.spec.headers.earlyRequestHeaders | keys | join(","))
-          + " " + (.spec.headers.earlyRequestHeaders.remove | join(","))')" \
-          = "envoy-gateway-system -1 gateway.networking.k8s.io/Gateway/edge/- headers,targetRefs earlyRequestHeaders remove X-Infrared-Edge-Proof" ] \
-        && grep -qw -- clienttrafficpolicies.gateway.envoyproxy.io <<<"$proof_waits" && grep -qw -- httproutefilters.gateway.envoyproxy.io <<<"$proof_waits" \
-        && ok "$variant: the edge stamps its proof from $proof on the API's paths alone, strips a client's copy first, and waits for both kinds" \
-        || bad "$variant: the edge's proof is wrong: the route's rules, the filter infrared-edge-proof, the ClientTrafficPolicy edge or the wait"
+        && grep -qw -- httproutefilters.gateway.envoyproxy.io <<<"$proof_waits" \
+        && ok "$variant: the edge stamps its proof from $proof on the API's paths alone, and waits for the filter's kind" \
+        || bad "$variant: the edge's proof is wrong: the route's rules, the filter infrared-edge-proof or the wait"
     else
-      [ -z "$proof_filter$proof_policy" ] && { [ -z "$ihost" ] || [ "$(of "$proof_route" '.spec.rules | length')" = 1 ]; } \
-        && ! grep -qw -- httproutefilters.gateway.envoyproxy.io <<<"$proof_waits" && ! grep -qw -- clienttrafficpolicies.gateway.envoyproxy.io <<<"$proof_waits" \
-        && ok "$variant: no edge proof: no filter, no ClientTrafficPolicy, one rule for Infrared" \
-        || bad "$variant: without EdgeProofSecret the edge has a filter, a ClientTrafficPolicy, a second rule or their wait"
+      [ -z "$proof_filter" ] && { [ -z "$ihost" ] || [ "$(of "$proof_route" '.spec.rules | length')" = 1 ]; } \
+        && ! grep -qw -- httproutefilters.gateway.envoyproxy.io <<<"$proof_waits" \
+        && ok "$variant: no edge proof: no filter, one rule for Infrared" \
+        || bad "$variant: without EdgeProofSecret the edge has a filter, a second rule or their wait"
     fi
+    # The headers only Infrared sets on a visit: on every gateway edge the one
+    # ClientTrafficPolicy, for the Gateway as a whole, in its wave 0, drops a
+    # client's X-Infrared-Checked, and with the proof its X-Infrared-Edge-Proof,
+    # before routing, and holds nothing else; the edge waits for its CRD.
+    [ "$(of "$proof_policy" '.metadata.namespace + " " + .metadata.annotations["argocd.argoproj.io/sync-wave"]
+        + " " + ([.spec.targetRefs[] | .group + "/" + .kind + "/" + .name + "/" + (.sectionName // "-")] | join(","))
+        + " " + (.spec | keys | join(",")) + " " + (.spec.headers | keys | join(",")) + " " + (.spec.headers.earlyRequestHeaders | keys | join(","))
+        + " " + (.spec.headers.earlyRequestHeaders.remove | join(","))')" \
+        = "envoy-gateway-system 0 gateway.networking.k8s.io/Gateway/edge/- headers,targetRefs earlyRequestHeaders remove X-Infrared-Checked${proof:+,X-Infrared-Edge-Proof}" ] \
+      && [ "$(sel "$e" 'select(.kind == "ClientTrafficPolicy") | .metadata.name')" = edge ] \
+      && grep -qw -- clienttrafficpolicies.gateway.envoyproxy.io <<<"$proof_waits" \
+      && ok "$variant: the edge drops a client's own X-Infrared-Checked${proof:+ and X-Infrared-Edge-Proof} before routing" \
+      || bad "$variant: the ClientTrafficPolicy edge, or the wait for its kind, is wrong"
+    # How often one visitor may ask (VisitorLimit): the Gateway's policy with the
+    # zones' figure, Infrared's own listener with its own, each beside the
+    # request timeout, and Envoy counting before the sign-in check. Without
+    # it, the Gateway's policy holds the timeout alone and there is no other.
+    limits_got="$(jq -cS '{edge: (map(select(.kind == "BackendTrafficPolicy")) | map({key: .metadata.name, value: .spec}) | from_entries),
+        order: (map(select(.kind == "EnvoyProxy"))[0].spec.filterOrder)}' <<<"$(yq -o json -I0 '.' "$e" | jq -cs 'map(select(. != null))')")"
+    limits_want="$(jq -ncS --argjson limit "$limit" --arg ihost "$ihost" '
+      def target(l): {group: "gateway.networking.k8s.io", kind: "Gateway", name: "edge"} + (if l == "" then {} else {sectionName: l} end);
+      def policy(l; n): {targetRefs: [target(l)], timeout: {http: {requestTimeout: "0s"}}} + (if $limit == null then {} else {
+        rateLimit: {local: {rules: [{
+          clientSelectors: [{headers: ([{name: $limit.Header, type: "Distinct", invert: false}]
+            + (if ($limit.Spare // "") == "" then [] else [{name: $limit.Header, type: "RegularExpression", value: $limit.Spare, invert: true}] end))}],
+          limit: {requests: n, unit: "Minute"}, shadowMode: ($limit.Count // false), xRateLimitHeaders: "Off"}]}},
+        responseOverride: [{
+          match: {statusCodes: [{type: "Value", value: 429}], responseHeaders: [
+            {name: "content-type", value: {type: "Exact", value: "text/plain"}},
+            {name: "content-length", value: {type: "Exact", value: "18"}}]},
+          response: {contentType: "text/plain; charset=utf-8", header: {set: [{name: "Retry-After", value: "60"}]},
+            body: {type: "Inline", inline: "Too many requests. Try again in a minute."}}}]} end);
+      {edge: ({edge: policy(""; $limit.Zones)}
+          + (if $limit == null or $ihost == "" then {} else {"edge-infrared": policy("infrared-https"; $limit.Infrared)} end)),
+        order: (if $limit == null then null else [{name: "envoy.filters.http.local_ratelimit", before: "envoy.filters.http.ext_authz"}] end)}')"
+    limit_said="no limit on how often a visitor may ask"
+    [ "$limit" = null ] || limit_said="one visitor may make $(jq -r '.Zones' <<<"$limit") requests a minute to a zone${ihost:+ and $(jq -r '.Infrared' <<<"$limit") to Infrared}, counted before the sign-in check"
+    [ "$limits_got" = "$limits_want" ] \
+      && ok "$variant: $limit_said" \
+      || bad "$variant: the edge's BackendTrafficPolicies or Envoy's order of filters are $limits_got, want $limits_want"
     if [ "$tunnel" = true ]; then
       check_cloudflared "$e" "$variant" "$tunnel_id" "${tunnel_key:-cloudflare-tunnel-credentials}" "$ihost" "$domain" "$tunnel_hosts"
       # The wait: the CRDs the edge uses behind a tunnel, never the origin issuer's.
@@ -2050,12 +2129,30 @@ for v in "${variants[@]}"; do
       && [ "$(sel "$f" "$v | .s3.affinity" | yq -r '.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey')" = kubernetes.io/hostname ] \
       && ok "$variant: SeaweedFS 4.48: 3 masters, 3 volume servers on $([ "$cloud" = gcp ] && echo "persistent disks" || echo "the nodes' disks"), 2 filers, 2 S3 gateways, every file on two servers" \
       || bad "$variant: SeaweedFS is not spread over the nodes with every file on two of them"
+    # The masters' schedule (workspace TODO 1055): copies that are missing are
+    # made first, then the servers evened out, under one lock. And the alert on
+    # a short disk speaks before SeaweedFS itself stops taking files.
+    schedule="$(sel "$f" "$v | .master.config" | grep -E '^ *(lock|unlock|volume\..*|s3\..*)$' | sed 's/^ *//')"
+    low="$(jq -r '.spec.groups[0].rules[] | select(.alert == "InfraredStoresDiskLow") | .expr | capture(" < 0\\.(?<p>[0-9]{2})$").p' <<<"$vmrule_json")"
+    [ "$(awk '{print $1}' <<<"$schedule" | tr '\n' ' ')" = "lock volume.deleteEmpty volume.fix.replication s3.clean.uploads volume.balance unlock " ] \
+      && grep -qx 'volume.balance -byDiskUsage -volumesPerExec=10 -ioBytePerSecond=50000000 -apply' <<<"$schedule" \
+      && [ "${low:-0}" -gt "$(sel "$f" "$v | .volume.minFreeSpacePercent")" ] \
+      && [ "$(jq -r '[.spec.groups[0].rules[] | select(.alert | test("^InfraredStores")) | .for + ":" + .labels.infrared_investigate] | join(" ")' <<<"$vmrule_json")" = "10m:false 12h:false" ] \
+      && ok "$variant: the masters' leader evens out the volume servers after it has made missing copies again; an alert says so when one is under $low% free, before the $(sel "$f" "$v | .volume.minFreeSpacePercent")% at which it takes no more" \
+      || bad "$variant: the masters' schedule is not the five commands under one lock, or the alerts on the servers' disks are wrong: $(tr '\n' ';' <<<"$schedule") low=$low"
     [ "$(sel "$f" "$v | .filer.extraEnvironmentVars | .WEED_LEVELDB2_ENABLED + \" \" + .WEED_POSTGRES2_ENABLED + \" \" + .WEED_POSTGRES2_HOSTNAME + \" \" + .WEED_POSTGRES2_DATABASE")" \
         = "false true postgres-rw.stores.svc seaweedfs" ] \
       && [ "$(sel "$f" "$v | .filer.secretExtraEnvironmentVars[].secretKeyRef.name" | sort -u)" = postgres-seaweedfs ] \
       && [ -z "$(sel "$f" "$v | .filer.extraEnvironmentVars.WEED_POSTGRES2_CONNECTION_MAX_OPEN // \"\"")" ] \
       && ok "$variant: the filers keep their metadata in the platform's Postgres, as seaweedfs" \
       || bad "$variant: the filers' store is not the platform's Postgres"
+    # The volume servers keep 1.5Gi between what Go holds (GOMEMLIMIT) and their
+    # limit. At a 3Gi limit they were OOMKilled three times after the caps
+    # (infrared-cp-google, 2026-11-29, 12-09, 12-15), each leaving volumes that
+    # load read-only.
+    [ "$(sel "$f" "$v | [.volume.resources.limits.memory, .volume.extraEnvironmentVars.GOMEMLIMIT] | join(\" \")")" = "4Gi 2560MiB" ] \
+      && ok "$variant: the volume servers' limit is 4Gi, 1.5Gi above their Go heap's 2560MiB" \
+      || bad "$variant: the volume servers' memory limit is not 4Gi over a GOMEMLIMIT of 2560MiB"
     # The buckets, and an S3 identity for each that reaches it alone, with keys
     # the PreSync hook makes and the gateway reads from the environment.
     ids="$(sel "$sw" 'select(.kind == "Secret" and .metadata.name == "seaweedfs-s3-identities") | .stringData.seaweedfs_s3_config')"
@@ -2761,7 +2858,9 @@ for v in "${variants[@]}"; do
       && [ "$(line "$b" "$d | .spec.template.spec | (.securityContext.runAsNonRoot, .securityContext.seccompProfile.type, .automountServiceAccountToken)")" = "true RuntimeDefault false" ] \
       && [ "$(sel "$b" "$d | .spec.template.spec.containers[] | [.securityContext.readOnlyRootFilesystem, .securityContext.allowPrivilegeEscalation, .securityContext.capabilities.drop[0], (.resources.limits.memory != null)] | join(\" \")" | grep -v '^$' | sort -u)" = "true false ALL true" ] \
       && [ "$(line "$b" "$d | .spec.template.spec.volumes[] | select(.name == \"cache\") | .emptyDir.sizeLimit")" = 40Gi ] \
-      && [ "$(line "$b" "$d | .spec.template.spec.volumes[] | select(.name == \"settings\" or .name == \"credentials\" or .name == \"sources\") | (.configMap.name // .secret.secretName) + \":\" + ((.configMap.optional // .secret.optional) | tostring)")" = "code-index-settings:true code-index-credentials:true code-index-sources:true" ] \
+      && [ "$(line "$b" "$d | .spec.template.spec.volumes[] | select(.name == \"settings\" or .name == \"sources\") | (.configMap.name // .secret.secretName) + \":\" + ((.configMap.optional // .secret.optional) | tostring)")" = "code-index-settings:true code-index-sources:true" ] \
+      && [ "$(line "$b" "$d | .spec.template.spec.volumes[] | select(.name == \"credentials\") | ((.projected.defaultMode | tostring), (.projected.sources[].secret | .name + \":\" + (.optional | tostring) + \":\" + ([.items[]? | .key + \">\" + .path] | join(\",\"))))")" \
+        = "256 code-index-credentials:true: code-index-git-credentials:true:git-host>git-host,git-username>git-username,git-password>git-password,git-mirrors>git-mirrors" ] \
       && [ "$(sel "$b" "$d | .spec.template.spec.containers[] | select(.name == \"code\") | .readinessProbe.httpGet.path + \" \" + (.ports[0].containerPort | tostring)")" = "/readyz 8080" ] \
       && [ "$(line "$b" "$d | .spec.template.spec.containers[] | select(.name == \"zoekt\") | .args[]")" = "zoekt-webserver -index /cache/index -listen 127.0.0.1:6070" ] \
       && ok "$variant: the code index runs one replica, not root, read-only, from $want_image, its cache on an emptyDir, Zoekt on the pod's loopback" \
@@ -2784,7 +2883,7 @@ for v in "${variants[@]}"; do
       && [ "$(line "$b" "$d | .spec.template.spec.containers[] | select(.name == \"code\") | [(.env[] | select(.name == \"CODEINDEX_SETTINGS\" or .name == \"CODEINDEX_CREDENTIALS\" or .name == \"CODEINDEX_SOURCES\") | .value), (.volumeMounts[] | select(.name == \"settings\" or .name == \"credentials\" or .name == \"sources\") | .mountPath)] | join(\" \")")" \
         = "/etc/code-index/settings /etc/code-index/credentials /etc/code-index/sources /etc/code-index/settings /etc/code-index/credentials /etc/code-index/sources" ] \
       && [ "$(sel "$b" 'select(.kind == "Job" and .metadata.name == "code-index-wait") | .metadata.annotations["argocd.argoproj.io/hook"] + " " + (.spec.template.spec.containers[0].env[] | select(.name == "WAIT_STORES") | .value)')" = "PreSync infrared-platform" ] \
-      && ok "$variant: the code index's record and GitHub App copied from infrared-platform-tokens into code-index-settings and code-index-credentials, after a wait for the store; the ConfigMap code-index-sources mounted beside them, optional" \
+      && ok "$variant: the code index's record and GitHub App copied from infrared-platform-tokens into code-index-settings and code-index-credentials, after a wait for the store; the install's own code-index-git-credentials and the ConfigMap code-index-sources mounted beside them, optional" \
       || bad "$variant: the code index's record, credential or sources are not copied from the install's Secret, or not mounted where it reads them"
     if [ "$ci_pull" = true ]; then
       [ "$(sel "$b" "select(.kind == \"ExternalSecret\" and .metadata.name == \"$pull_secret\") | .metadata.namespace + \" \" + .metadata.annotations[\"argocd.argoproj.io/sync-wave\"] + \" \" + .spec.secretStoreRef.name + \" \" + .spec.dataFrom[0].extract.key + \" \" + .spec.target.template.type")" \
@@ -2955,6 +3054,49 @@ for v in "${variants[@]}"; do
   ok "$variant: rendered and checked ($(find "$out" -type f | wc -l | tr -d ' ') files)"
 done
 [ "$layers_labelled" -gt 0 ] && ok "layers: $layers_labelled Applications across the variants name a layer infrared-api knows; $layers_by_name, the root and main's ten, take theirs from their names"
+
+# --- The controllers' lane at the Kubernetes API ---------------------------------------
+# One variant's, for every other renders the same: the lane, then the rule that
+# sends the platform's controllers' Lease requests to it (README, "The
+# controllers' lane at the Kubernetes API"). GKE refuses a rule whose lane does
+# not exist yet or is Kubernetes' own.
+lane="$work/k3s/components/api-priority/leases.yaml"
+lane_level="$(one_doc "$lane" PriorityLevelConfiguration controllers-leader-election)"
+lane_rule="$(one_doc "$lane" FlowSchema controllers-leader-election)"
+lane_wave='.metadata.annotations["argocd.argoproj.io/sync-wave"]'
+if [ "$(of "$lane_rule" .spec.priorityLevelConfiguration.name)" = controllers-leader-election ] \
+    && [ "$(of "$lane_level" "$lane_wave")" -lt "$(of "$lane_rule" "$lane_wave")" ]; then
+  ok "api-priority: the lane is our own and comes before the rule that names it"
+else
+  bad "api-priority: the rule names $(of "$lane_rule" .spec.priorityLevelConfiguration.name), or the lane does not come before it"
+fi
+[ "$(of "$lane_rule" '.spec.rules | to_json(0)' | jq -c '[length, (.[0].resourceRules | length), .[0].resourceRules[0].apiGroups, .[0].resourceRules[0].resources]')" \
+    = '[1,1,["coordination.k8s.io"],["leases"]]' ] \
+  && ok "api-priority: the rule takes Lease requests and nothing else" || bad "api-priority: the rule takes more than Lease requests"
+lane_groups="$(of "$lane_rule" '.spec.rules[].subjects[] | .kind + " " + .group.name')"
+# From the template's own files, which hold every Application, one no variant here turns on too.
+lane_known="$(grep -hA6 '^  destination:' template/registry/clusters/__cluster__/components/*.yaml.tmpl \
+  | sed -n 's/^    namespace: //p' | sed 's/\[\[ \.InfraredNamespace \]\]/infrared/' | sort -u)"
+lane_strays=""
+while read -r kind group; do
+  ns="${group#system:serviceaccounts:}"
+  { [ "$kind" = Group ] && [ "$ns" != "$group" ] && grep -qxF -- "$ns" <<<"$lane_known"; } || lane_strays="$lane_strays $kind/$group"
+done <<<"$lane_groups"
+[ -z "$lane_strays" ] \
+  && ok "api-priority: the rule names $(grep -c . <<<"$lane_groups") namespaces, each one an Application deploys into, never every service account" \
+  || bad "api-priority: the rule names$lane_strays, which is no namespace of the platform's"
+
+# --- kpack is upstream's release, less one limit --------------------------------------
+# One variant's, for every other builds the same: what kustomize builds is the
+# vendored release with the webhook's memory limit raised, and nothing else.
+kpack_objects() { yq -N -o json -I0 '.' "$1" | jq -S -c "$2" | sort; }
+kpack_raised='if .kind == "Deployment" and .metadata.name == "kpack-webhook"
+  then (.spec.template.spec.containers[] | select(.name == "webhook") | .resources.limits.memory) = "512Mi" else . end'
+kpack_diff="$({ diff <(kpack_objects "$work/k3s/components/kpack/release.yaml" "$kpack_raised") <(kpack_objects "$work/k3s-built/kpack.yaml" .) || true; } \
+  | sed -n 's/^[<>] //p' | jq -r '.kind + "/" + .metadata.name' | sort -u | tr '\n' ' ')"
+[ -z "$kpack_diff" ] \
+  && ok "kpack: the build is the vendored release with the webhook's memory limit at 512Mi, and nothing else changed" \
+  || bad "kpack: the build is not the vendored release with the webhook's memory limit at 512Mi: $kpack_diff"
 
 # --- Traefik renders what it rendered before ----------------------------------------
 # An Installation on Traefik may carry previews settings by hand (infrared-mgmt
@@ -4215,7 +4357,7 @@ render_again() {
   done
   return 1
 }
-for v in "k3s cert-manager external-secrets infisical kpack victoria-metrics-k8s-stack" \
+for v in "k3s api-priority cert-manager external-secrets infisical kpack victoria-metrics-k8s-stack" \
     "eks aws-load-balancer-controller" \
     "k3s-builds builds" \
     "gateway platform-tokens envoy-gateway origin-ca-issuer external-dns edge" \
@@ -4241,6 +4383,20 @@ for v in "k3s cert-manager external-secrets infisical kpack victoria-metrics-k8s
     fi
   done
 done
+
+# cluster-dns renders where the nodes are Google Cloud's, and each variant there
+# leaves infisical out as well: so with two renders of its own.
+"$work/render" -out "$work/cluster-dns-on" -cluster demo-dns -flavor k3s -build-registry "" -cloud gcp >/dev/null
+"$work/render" -out "$work/cluster-dns-off" -cluster demo-dns -flavor k3s -build-registry "" -cloud gcp -disabled '["cluster-dns"]' >/dev/null
+dns_reg=registry/clusters/demo-dns/components
+changed="$({ diff -rq "$work/cluster-dns-on" "$work/cluster-dns-off" || true; } | sed -E "s#^Files $work/cluster-dns-on/(.*) and .* differ\$#\\1#" | sort | tr '\n' ' ' | sed 's/ $//')"
+if holds_objects "$work/cluster-dns-on/$dns_reg/cluster-dns.yaml" && ! holds_objects "$work/cluster-dns-off/$dns_reg/cluster-dns.yaml" \
+    && [ "$changed" = "$(words "README.md $dns_reg/cluster-dns.yaml $dns_reg/infrared.yaml")" ] \
+    && [ "$(yq -o json -I0 '.spec.sources[0].helm.valuesObject.components.disabled' "$work/cluster-dns-off/$dns_reg/infrared.yaml")" = '["cluster-dns"]' ]; then
+  ok "disabled cluster-dns, on Google Cloud: its Application is left out, the infrared Application carries it, nothing else changes"
+else
+  bad "disabled cluster-dns, on Google Cloud: changed '$changed'"
+fi
 
 # On the platform domain's own token (ADR 0063), external-dns-domain is left
 # out by its own name, and with external-dns, whose second one it is.
@@ -4692,11 +4848,11 @@ fi
 
 # --- The edge's proof (workspace TODO 473, F4; ADR 0066 D2) ------------------------
 # EdgeProofSecret changes only the edge's routes (the filter and the first
-# rule), its gateway (the ClientTrafficPolicy), its wait (the two kinds'
-# CRDs) and the repo's README, on the nodes' ports and behind the tunnel
+# rule), its gateway (the ClientTrafficPolicy's second header), its wait (the
+# filter's CRD) and the repo's README, on the nodes' ports and behind the tunnel
 # alike: the infrared Application does not carry it, and nothing else renders
 # from it. Without it every gateway variant above renders as before (each
-# checks it has none of the three, and scripts/compare-render.sh origin/main
+# checks it has none of them, and scripts/compare-render.sh origin/main
 # checks a tree byte for byte). hack/render refuses it without a gateway edge,
 # without an Infrared host, and with a name no Secret takes.
 for c in gateway:demo-pg tunnel-split:demo-pq; do
@@ -4725,6 +4881,96 @@ for refused in "-edge-proof-secret $proof_secret" \
     ok "hack/render $refused: refused"
   fi
 done
+
+# --- How often one visitor may ask -------------------------------------------------
+# VisitorLimit changes only the edge's gateway and the repo's README, and the
+# zone edge's gateway too where a workload cluster has one: nothing else
+# renders from it, the infrared Application included. Without it every gateway
+# variant above holds the request timeout alone. hack/render refuses it without
+# a gateway edge, on the private edge, and with a header, a figure or an
+# expression the edge could not take.
+zone_edges='[{"Cluster": "zone-a", "TunnelID": "0a1b2c3d-1111-4222-8333-444455556666"}]'
+for c in "tunnel-split demo-lt none" "tunnel-split demo-lz zones"; do
+  read -r base lc zoned <<<"$c"
+  want="README.md components/edge/gateway.yaml"
+  cp "$work/$base.json" "$work/limit-off-$zoned.json"
+  if [ "$zoned" = zones ]; then
+    want="$want components/zone-edge/gateway.yaml"
+    yq -p json -o json '. + {"ZoneEdges": '"$zone_edges"'}' "$work/$base.json" >"$work/limit-off-$zoned.json"
+  fi
+  yq -p json -o json '. + {"VisitorLimit": '"$visitor_limit"'}' "$work/limit-off-$zoned.json" >"$work/limit-on-$zoned.json"
+  for on in off on; do
+    "$work/render" -out "$work/limit-$on-$zoned" -cluster "$lc" -flavor k3s -build-registry "" -data "$work/limit-$on-$zoned.json" >/dev/null
+  done
+  changed="$({ diff -rq "$work/limit-off-$zoned" "$work/limit-on-$zoned" || true; } \
+    | sed -E "s#^Files $work/limit-off-$zoned/(.*) and .* differ\$#\\1#" | sort | tr '\n' ' ' | sed 's/ $//')"
+  [ "$changed" = "$(words "$want")" ] \
+    && ok "the visitor's limit on $base, $zoned: it changes only $want" \
+    || bad "the visitor's limit on $base, $zoned: it changes '$changed', want '$(words "$want")'"
+done
+zone_policy="$(one_doc "$work/limit-on-zones/components/zone-edge/gateway.yaml" BackendTrafficPolicy edge)"
+[ "$(of "$zone_policy" '.spec.rateLimit.local.rules[0].limit.requests')" = 1200 ] \
+  && [ "$(of "$zone_policy" '.spec | keys | join(",")')" = targetRefs,timeout,rateLimit,responseOverride ] \
+  && [ "$(line "$work/limit-on-zones/components/zone-edge/gateway.yaml" 'select(.kind == "EnvoyProxy") | .spec.filterOrder[] | .name + "<" + .before')" \
+    = "envoy.filters.http.local_ratelimit<envoy.filters.http.ext_authz" ] \
+  && ok "a workload cluster's own edge: the zones' figure, counted before the sign-in check" \
+  || bad "a workload cluster's own edge: its limit is wrong: $zone_policy"
+# The request timeout, 15 seconds in Envoy where nobody names one, is off there
+# with the limit and without, as on the management cluster's edge.
+for on in off on; do
+  f="$work/limit-$on-zones/components/zone-edge/gateway.yaml"
+  [ "$(sel "$f" 'select(.kind == "BackendTrafficPolicy") | .metadata.name + " " + .spec.timeout.http.requestTimeout')" = "edge 0s" ] \
+    && ok "a workload cluster's own edge, the limit $on: no request timeout" \
+    || bad "a workload cluster's own edge, the limit $on: its request timeout is '$(sel "$f" 'select(.kind == "BackendTrafficPolicy") | .spec.timeout')'"
+done
+[ "$(of "$(one_doc "$work/limit-off-zones/components/zone-edge/gateway.yaml" BackendTrafficPolicy edge)" '.spec | keys | join(",")')" = targetRefs,timeout ] \
+  && [ -z "$(sel "$work/limit-off-zones/components/zone-edge/gateway.yaml" 'select(.kind == "EnvoyProxy") | .spec.filterOrder[]?')" ] \
+  && ok "a workload cluster's own edge without the limit: the timeout alone, and no order of filters" \
+  || bad "a workload cluster's own edge without the limit: something of it is there"
+i=0
+while IFS= read -r refused; do
+  i=$((i + 1))
+  # shellcheck disable=SC2086 # the flags split on purpose
+  if "$work/render" -out "$work/limit-refused-$i" -cluster demo -flavor k3s -build-registry "" ${refused%%@*} -visitor-limit "${refused#*@}" >/dev/null 2>&1; then
+    bad "hack/render $refused: rendered, want a refusal"
+  else
+    ok "hack/render ${refused/@/-visitor-limit }: refused"
+  fi
+done <<REFUSED
+@$visitor_limit
+-edge traefik -platform-domain $split_domain @$visitor_limit
+-edge gateway -platform-domain $split_domain -private-edge @$visitor_limit
+-edge gateway -platform-domain $split_domain @{"Header": "CF Connecting", "Infrared": 600, "Zones": 1200}
+-edge gateway -platform-domain $split_domain @{"Header": "CF-Connecting-IP", "Infrared": 600}
+-edge gateway -platform-domain $split_domain @{"Header": "CF-Connecting-IP", "Infrared": 600, "Zones": 1200, "Spare": "192[.]0["}
+REFUSED
+
+# --- A policy is never in a wave before its Gateway ---------------------------------
+# Envoy Gateway writes no status on a policy whose target Gateway does not
+# exist, and Argo CD's health for its policies is Progressing until there is
+# one, so a policy in an earlier wave than its Gateway holds the sync there and
+# the Gateway is never made: a fresh install never converges, while an upgrade,
+# whose Gateway is already there, does (install conformance run irgke-m-5q8wd,
+# template v0.1.78). Every rendered tree above, and the zone edge's source,
+# which no tree above renders for a workload cluster's own Argo CD.
+policies=0
+wave_bad=""
+while IFS= read -r f; do
+  while IFS=' ' read -r kind name ns gw pw; do
+    [ -n "$kind" ] || continue
+    policies=$((policies + 1))
+    gwave="$(sel "$f" "select(.kind == \"Gateway\" and .metadata.name == \"$gw\" and .metadata.namespace == \"$ns\") | .metadata.annotations[\"argocd.argoproj.io/sync-wave\"] // \"0\"" | head -1)"
+    [ -n "$gwave" ] || continue
+    [ "$pw" -ge "$gwave" ] || wave_bad="$wave_bad ${f#"$work"/}:$kind/$name($pw<$gwave)"
+  done < <(sel "$f" 'select(.kind == "ClientTrafficPolicy" or .kind == "BackendTrafficPolicy" or .kind == "SecurityPolicy" or .kind == "EnvoyExtensionPolicy")
+    | .kind as $k | .metadata as $m | .spec.targetRefs[]? | select(.kind == "Gateway")
+    | $k + " " + $m.name + " " + $m.namespace + " " + .name + " " + ($m.annotations["argocd.argoproj.io/sync-wave"] // "0")')
+done < <(grep -rl --include='*.yaml' -e 'kind: ClientTrafficPolicy' -e 'kind: BackendTrafficPolicy' -e 'kind: SecurityPolicy' -e 'kind: EnvoyExtensionPolicy' "$work" 2>/dev/null)
+zsrc="$(sed -n '/^kind: ClientTrafficPolicy/,/^spec:/p' template/components/zone-edge/gateway.yaml.tmpl | sed -n 's/.*argocd.argoproj.io\/sync-wave: "\(-\{0,1\}[0-9]*\)".*/\1/p')"
+zgw="$(sed -n '/^kind: Gateway$/,/^spec:/p' template/components/zone-edge/gateway.yaml.tmpl | sed -n 's/.*argocd.argoproj.io\/sync-wave: "\(-\{0,1\}[0-9]*\)".*/\1/p')"
+[ "$policies" -gt 0 ] && [ -z "$wave_bad" ] && [ "${zsrc:-0}" -ge "${zgw:-0}" ] \
+  && ok "every Gateway's policy ($policies rendered, and the zone edge's) is in its Gateway's wave or after it" \
+  || bad "a policy is in a wave before its Gateway, so a fresh install never converges:${wave_bad:- none rendered}${zsrc:+ (zone edge policy $zsrc, Gateway ${zgw:-0})}"
 
 # --- A code index pin that is the chart's own default -----------------------------
 # The chart marks a pin equal to its own default "default": true. The code index
@@ -4780,6 +5026,7 @@ for base in stores-plain registry; do
       && [ "$(sel "$out/$sw" "$sw_v | .global.seaweedfs.enableReplication")" = false ] \
       && [ -z "$(sel "$out/$sw" "$sw_v | .global.seaweedfs.replicationPlacement // \"\"")" ] \
       && [ "$(sel "$out/$sw" "$sw_v | .volume.dataDirs[0].type")" = hostPath ] \
+      && ! grep -q 'volume.balance' <<<"$(sel "$out/$sw" "$sw_v | .master.config")" \
       && [ -z "$(sel "$out/$sw" "$sw_v | .s3.affinity // \"\"")" ] \
       && [ "$(sel "$work/$base/$sw" "$sw_v | .s3.affinity" | yq -N -r '.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey')" = kubernetes.io/hostname ] \
       && [ "$(yq -o json -I0 '.spec.sources[0].helm.valuesObject.stores' "$out/$infrared")" = '{"enabled":true,"singleNode":true}' ]; then
@@ -5005,7 +5252,7 @@ slack_q() {
   yq -o json -I0 '.spec.source.helm.valuesObject.alertmanager' "$1/registry/clusters/$2/components/victoria-metrics-k8s-stack.yaml" | jq -c "$3"
 }
 gw_incidents="https://$gw_host/incidents?org=demo-org"
-want_slack_routes='["none","none","none","none","none","none","slack infrared_slack=\"true\" continue=true repeat=24h","infrared-platform infrared_slack=\"true\" continue=false repeat=-"]'
+want_slack_routes='["none","none","none","none","none","none","slack infrared_slack=\"true\" continue=true repeat=24h","infrared-platform infrared_slack=\"true\" continue=false repeat=-","infrared-platform namespace=~\"ir-org-.+\",infrared_product=\"\" continue=false repeat=-"]'
 got_slack_routes="$(slack_q "$work/alerts-slack-gw" demo-gw '[.config.route.routes[] | .receiver + (if .receiver == "none" then "" else " " + (.matchers | join(",")) + " continue=" + ((.continue // false) | tostring) + " repeat=" + (.repeat_interval // "-") end)]')"
 want_slack_rcv="$(jq -cn --arg u "$gw_incidents" '{"names":["infrared-platform","none","slack"],"file":"/etc/vm/secrets/infrared-alerts-slack/url","resolved":true,"username":"Infrared",
   "color":"{{ template \"infrared.slack.color\" . }}","title":"{{ template \"infrared.slack.title\" . }}","text":"{{ template \"infrared.slack.text\" . }}",
@@ -5153,25 +5400,29 @@ fi
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
 # selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 23 lines that go
-# are the label, the ten rules' expressions, the seven lines of the copy of
-# Grype's database's since and cost that query the store, and the five lines
-# of infrared-kubernetes's KubeJobFailed that name the platform; then the
-# values as JSON with those taken out or put back, equal.
+# writes-failing rule alone. Text first, comments aside: the 32 lines that go
+# are the label, the twelve rules' expressions (the two stale conformance
+# alerts' in two lines each), the seven lines of the copy of
+# Grype's database's since and cost that query the store, the six lines of
+# infrared-kubernetes's KubeJobFailed that name the platform (five of its
+# expression, one of its description), and the four of its
+# KubeContainerOOMKilled (three and one); then the values as JSON with those
+# taken out or put back, equal.
 "$work/render" -out "$work/plane-on" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/telemetry-metrics.json" >/dev/null
 "$work/render" -out "$work/plane-off" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/stores.json" >/dev/null
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 23 ] \
-  && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query ".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 32 ] \
+  && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
           | .extraObjects |= map(if .kind == "VMRule" and .metadata.name == "infrared-platform"
               then .spec.groups[0].rules |= (map(select(.alert != "InfraredTelemetryWritesFailing")) | map(.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
                 | map(if .annotations then .annotations |= map_values(gsub("platform=\\\\\"demo-mac\\\\\""; "platform=\\\"demo-pn\\\"")) else . end))
               elif .kind == "VMRule" and .metadata.name == "infrared-kubernetes"
-              then .spec.groups[0].rules |= map(.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
+              then .spec.groups[0].rules |= map((.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
+                | .annotations |= map_values(gsub("platform=\\\\\"demo-mac\\\\\""; "platform=\\\"demo-pn\\\"")))
               else . end)')" = "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-off/$plane_app" | jq -c -S .)" ] \
   && [ "$(sel "$work/plane-off/$plane_app" '.spec.source.helm.valuesObject.vmagent | has("additionalRemoteWrites")')" = false ]; then
   ok "plane-off: without a telemetry URL the stack is the one with it, but for the remote write, the platform name and the writes-failing rule"
@@ -5310,15 +5561,46 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
       || bad "gcs-gke: TooHighChurnRate24h is still on: $(churn_off "$work/vmks-gke.yaml") / $(churn_off "$work/vmks.yaml")"
     # The chart's KubeJobFailed is off everywhere, and the VMRule
     # infrared-kubernetes fires it in its place: a CronJob's Job only while it
-    # is that CronJob's newest (workspace TODO 940).
+    # is that CronJob's newest (workspace TODO 940), one alert for one failing
+    # kind of Job, and none for a run's step (workspace TODO 1418).
     jobfailed_off() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
       | yq -r '.rules.common.rules.KubeJobFailed.enabled // .rules.rules.KubeJobFailed.enabled'; }
     jobfailed_rule() { yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-kubernetes") | .spec.groups[0].rules[] | select(.alert == "KubeJobFailed")' "$1"; }
     [ "$(jobfailed_off "$work/vmks-gke.yaml")" = false ] && [ "$(jobfailed_off "$work/vmks.yaml")" = false ] \
-      && jq -e '(.expr | contains("owner_kind=~\"CronJob|Cluster\"") and contains("kube_job_status_start_time") and contains("unless on (namespace, job_name)")) and .for == "15m" and .labels.severity == "warning" and (.labels | has("infrared_platform") | not)' <<<"$(jobfailed_rule "$work/vmks-gke.yaml")" >/dev/null \
+      && jq -e '(.expr | contains("owner_kind=~\"CronJob|Cluster\"") and contains("kube_job_status_start_time") and contains("unless on (namespace, job_name)")
+          and startswith("count by (namespace, jobs) (") and contains("owner_kind=~\"CronJob|Cluster|AgentWorkflowRun\"")
+          and contains("\"jobs\", \"$1$2\", \"job_name\", \"(summary-video|go-cache|security-evidence|security-rescan)-.+|(.+)-[0-9]{8}\""))
+        and .for == "15m" and .labels == {"severity": "warning"} and (.annotations.summary | contains("{{ $labels.namespace }}/{{ $labels.jobs }}"))' <<<"$(jobfailed_rule "$work/vmks-gke.yaml")" >/dev/null \
       && [ -n "$(jobfailed_rule "$work/vmks.yaml")" ] \
-      && ok "gcs-gke: the chart's KubeJobFailed is off; infrared-kubernetes fires it for a CronJob's or a Cluster's newest Job alone, on GKE and elsewhere" \
+      && ok "gcs-gke: the chart's KubeJobFailed is off; infrared-kubernetes fires it for a CronJob's or a Cluster's newest Job alone, once for a CronJob's Jobs and for each kind made by commit or image, and for no run's step, on GKE and elsewhere" \
       || bad "gcs-gke: KubeJobFailed is not replaced: $(jobfailed_off "$work/vmks-gke.yaml") / $(jobfailed_rule "$work/vmks-gke.yaml")"
+    # The chart's KubeContainerWaiting is off everywhere, and the VMRule
+    # infrared-kubernetes fires it for a pod that has not ended.
+    waiting_off() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
+      | yq -r '.rules.common.rules.KubeContainerWaiting.enabled // .rules.rules.KubeContainerWaiting.enabled'; }
+    waiting_rule() { yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-kubernetes") | .spec.groups[0].rules[] | select(.alert == "KubeContainerWaiting")' "$1"; }
+    waiting_right() { jq -e '(.expr | contains("unless on (platform, cluster, namespace, pod)") and contains("phase=~\"Failed|Succeeded\"")) and .for == "1h" and .labels.severity == "warning" and (.annotations.description | contains("{{ $labels.pod }}"))' <<<"$(waiting_rule "$1")" >/dev/null; }
+    [ "$(waiting_off "$work/vmks-gke.yaml")" = false ] && [ "$(waiting_off "$work/vmks.yaml")" = false ] \
+      && waiting_right "$work/vmks-gke.yaml" && waiting_right "$work/vmks.yaml" \
+      && ok "gcs-gke: the chart's KubeContainerWaiting is off; infrared-kubernetes fires it for a pod that has not ended, on GKE and elsewhere" \
+      || bad "gcs-gke: KubeContainerWaiting is not replaced: $(waiting_off "$work/vmks-gke.yaml") / $(waiting_rule "$work/vmks-gke.yaml")"
+    # KubeContainerOOMKilled (workspace TODO 1487): three restarts in a day,
+    # the last end OOMKilled, counted so that a move of kube-state-metrics is
+    # none (no increase()), one alert for each container name of a namespace,
+    # on this install's own series, for an org's route as for the install's.
+    oom_rule() { yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-kubernetes") | .spec.groups[0].rules[] | select(.alert == "KubeContainerOOMKilled")' "$1"; }
+    oom_right() { jq -e --arg p "$2" '(.expr | (startswith("max by (namespace, container) (") and contains("min_over_time(kube_pod_container_status_restarts_total{") and contains("[1d]")
+        and contains(") >= 3\n") and contains("and on (namespace, pod, container)") and contains("reason=\"OOMKilled\"") and (contains("increase(") | not)
+        and ([scan("platform=\"" + $p + "\"")] | length) == 3))
+      and (has("for") | not) and .labels == {"severity": "warning"}
+      and (.annotations.summary | contains("{{ $labels.namespace }}/{{ $labels.container }}"))
+      and (.annotations.description | contains("kube_pod_container_resource_limits") and contains("humanize1024") and contains("{{ else }}"))' <<<"$(oom_rule "$1")" >/dev/null; }
+    oom_platform() { yq -r '.vmagent.spec.externalLabels.platform' "$1"; }
+    if oom_right "$work/vmks-gke.yaml" "$(oom_platform "$work/vmks-gke-values.yaml")" && oom_right "$work/vmks.yaml" "$(oom_platform "$work/vmks-values.yaml")"; then
+      ok "gcs-gke: infrared-kubernetes alerts on a container killed for its memory three times in a day, one alert for each container name of a namespace, on GKE and elsewhere"
+    else
+      bad "gcs-gke: KubeContainerOOMKilled is missing or wrong: $(oom_rule "$work/vmks-gke.yaml") / $(oom_rule "$work/vmks.yaml")"
+    fi
     # Four of the chart's rules wait longer than upstream before firing; the
     # sync job puts spec.for over upstream's for.
     rule_for() { yq -N -r 'select(.kind == "ConfigMap" and (.metadata.name | test("sync-job-config$"))) | .data["config.yaml"]' "$1" \
@@ -5373,7 +5655,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
     [ "$(yq -r '.route.receiver + " " + .receivers[0].webhook_configs[0].url + " " + .receivers[0].webhook_configs[0].http_config.authorization.credentials_file + " " + (.receivers | length | tostring)' <<<"$am_cfg")" \
         = "infrared-platform http://infrared-api.infrared.svc:8080/v1/webhooks/alertmanager/_platform /etc/vm/secrets/infrared-alert-webhook/token 2" ] \
       && [ "$(yq -o json -I0 '[.route.routes[] | .receiver + " " + (.matchers | join(","))]' <<<"$am_cfg")" \
-        = '["none alertname=~\"Watchdog|InfoInhibitor\"","none severity=~\"info|none\"","none alertname=~\"KubeContainerWaiting|KubePodNotReady\",namespace=~\"builds|builds-.*\"","none alertname=\"KubePersistentVolumeFillingUp\",namespace=~\"builds|builds-.*|infrared-builds\",persistentvolumeclaim=~\".+-cache\"","none alertname=\"ScrapePoolHasNoTargets\",scrape_job=~\"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*\"","none alertname=\"ScrapePoolHasNoTargets\",scrape_job=~\"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*\""]' ] \
+        = '["none alertname=~\"Watchdog|InfoInhibitor\"","none severity=~\"info|none\",infrared_product=\"\"","none alertname=~\"KubeContainerWaiting|KubePodNotReady\",namespace=~\"builds|builds-.*\"","none alertname=\"KubePersistentVolumeFillingUp\",namespace=~\"builds|builds-.*|infrared-builds\",persistentvolumeclaim=~\".+-cache\"","none alertname=\"ScrapePoolHasNoTargets\",scrape_job=~\"(serviceScrape|podScrape)/[^/]+/scrape-proof/.*\"","none alertname=\"ScrapePoolHasNoTargets\",scrape_job=~\"nodeScrape/monitoring/victoria-metrics-k8s-stack-cadvisor-spot|serviceScrape/monitoring/zone-apps/.*\"","infrared-platform namespace=~\"ir-org-.+\",infrared_product=\"\""]' ] \
       && [ "$(yq -r '.inhibit_rules | length' <<<"$am_cfg")" = 2 ] \
       && [ "$(yq -o json -I0 '.receivers[1]' <<<"$am_cfg")" = '{"name":"none"}' ] \
       && [ "$(yq -N -r 'select(.kind == "VMAlertmanager") | (.spec.secrets | join(",")) + " " + .spec.configSecret' "$work/vmks-plane.yaml")" = "infrared-alert-webhook vmalertmanager-victoria-metrics-k8s-stack" ] \
@@ -5383,8 +5665,9 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         | jq -r '[.maxLabelsPerTimeseries, .["storage.maxHourlySeries"], .["storage.maxDailySeries"], ((.["vmalert.proxyURL"] | length) > 0 | tostring)] | join(" ")')" = "40 2000000 5000000 true" ] \
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
-    # Six summaries name a label (a reconcile's controller, the four
-    # conformance alerts' template, the writes' URL) and six descriptions
+    # Seven summaries name a label (a reconcile's controller, the four
+    # conformance alerts' template, the writes' URL, the object store's disk
+    # that is low) and six descriptions
     # (the reconcile's controller, the four conformance alerts' suite, the copy
     # of Grype's database's repository), each as vmalert reads it, the escape
     # gone. Only the copy's
@@ -5395,7 +5678,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "6 6 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "7 6 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \

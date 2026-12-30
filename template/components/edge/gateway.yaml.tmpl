@@ -131,6 +131,14 @@ spec:
   logging:
     level:
       default: warn
+[[- if .VisitorLimit.Header ]]
+  # The visitor's limit (the BackendTrafficPolicy edge below) counts before the
+  # sign-in check. Envoy Gateway runs the check first by default, so a flood at a
+  # zone behind sign-in would reach Infrared's API with every request.
+  filterOrder:
+    - name: envoy.filters.http.local_ratelimit
+      before: envoy.filters.http.ext_authz
+[[- end ]]
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
@@ -296,23 +304,154 @@ spec:
   timeout:
     http:
       requestTimeout: 0s
-[[- if and $infrared .EdgeProofSecret ]]
+[[- if .VisitorLimit.Header ]]
+  # One visitor's requests a minute to one route, in each Envoy: past it Envoy
+  # answers 429 until the minute has let some back in. A visitor is the address in
+  # [[ .VisitorLimit.Header ]]; a request without that header is not counted.
+  rateLimit:
+    local:
+      rules:
+        - clientSelectors:
+            - headers:
+                - name: [[ .VisitorLimit.Header ]]
+                  type: Distinct
+                  invert: false
+[[- if .VisitorLimit.Spare ]]
+                # The addresses that are never counted.
+                - name: [[ .VisitorLimit.Header ]]
+                  type: RegularExpression
+                  value: [[ quote .VisitorLimit.Spare ]]
+                  invert: true
+[[- end ]]
+          limit:
+            requests: [[ .VisitorLimit.Zones ]]
+            unit: Minute
+          # true counts and refuses nobody.
+          shadowMode: [[ .VisitorLimit.Count ]]
+          xRateLimitHeaders: "Off"
+  # Envoy's own 429 in words a person can read. An app's own 429 stays as the app
+  # wrote it: the match asks for Envoy's body, 18 bytes of plain text.
+  responseOverride:
+    - match:
+        statusCodes:
+          - type: Value
+            value: 429
+        responseHeaders:
+          - name: content-type
+            value:
+              type: Exact
+              value: text/plain
+          - name: content-length
+            value:
+              type: Exact
+              value: "18"
+      response:
+        contentType: text/plain; charset=utf-8
+        header:
+          set:
+            - name: Retry-After
+              value: "60"
+        body:
+          type: Inline
+          inline: Too many requests. Try again in a minute.
+[[- end ]]
 ---
-# The edge's proof (routes.yaml): before routing, on every listener, Envoy
-# drops any X-Infrared-Edge-Proof a client sent, so only the edge's own stamp
-# on the API's paths reaches Infrared, which the filter's overwrite ensures as
-# well. Its other settings stay at the listeners' defaults. Envoy Gateway takes
+[[- if and $infrared .VisitorLimit.Header ]]
+# Infrared's own name has a limit of its own. A policy that names a listener
+# takes that listener over from the Gateway's policy above, so it carries the
+# request timeout too.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: edge-infrared
+  namespace: envoy-gateway-system
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+      sectionName: infrared-https
+  timeout:
+    http:
+      requestTimeout: 0s
+  # One visitor's requests a minute to one route, in each Envoy: past it Envoy
+  # answers 429 until the minute has let some back in. A visitor is the address in
+  # [[ .VisitorLimit.Header ]]; a request without that header is not counted.
+  rateLimit:
+    local:
+      rules:
+        - clientSelectors:
+            - headers:
+                - name: [[ .VisitorLimit.Header ]]
+                  type: Distinct
+                  invert: false
+[[- if .VisitorLimit.Spare ]]
+                # The addresses that are never counted.
+                - name: [[ .VisitorLimit.Header ]]
+                  type: RegularExpression
+                  value: [[ quote .VisitorLimit.Spare ]]
+                  invert: true
+[[- end ]]
+          limit:
+            requests: [[ .VisitorLimit.Infrared ]]
+            unit: Minute
+          # true counts and refuses nobody.
+          shadowMode: [[ .VisitorLimit.Count ]]
+          xRateLimitHeaders: "Off"
+  # Envoy's own 429 in words a person can read. An app's own 429 stays as the app
+  # wrote it: the match asks for Envoy's body, 18 bytes of plain text.
+  responseOverride:
+    - match:
+        statusCodes:
+          - type: Value
+            value: 429
+        responseHeaders:
+          - name: content-type
+            value:
+              type: Exact
+              value: text/plain
+          - name: content-length
+            value:
+              type: Exact
+              value: "18"
+      response:
+        contentType: text/plain; charset=utf-8
+        header:
+          set:
+            - name: Retry-After
+              value: "60"
+        body:
+          type: Inline
+          inline: Too many requests. Try again in a minute.
+---
+[[- end ]]
+# The headers only Infrared may set on a visit: before routing, on every
+# listener, a ListenerSet's included, Envoy drops the copy a client sent.
+# X-Infrared-Checked is what the sign-in check puts on a visit it let in to a
+# zone behind sign-in, and the zone's route may ask for it.
+[[- if and $infrared .EdgeProofSecret ]]
+# X-Infrared-Edge-Proof is the edge's proof (routes.yaml): only the edge's own
+# stamp on the API's paths reaches Infrared, which the filter's overwrite
+# ensures as well.
+[[- end ]]
+# Its other settings stay at the listeners' defaults. Envoy Gateway takes
 # one ClientTrafficPolicy for the Gateway as a whole, and one that names a
-# listener takes that listener over: a later policy for the edge keeps this
-# removal. Envoy Gateway answers 500 on every route of a listener whose policy
-# it cannot translate, so it holds this removal and nothing else.
+# listener takes that listener over: a later policy for the edge keeps every
+# removal here. Envoy Gateway answers 500 on every route of a listener whose
+# policy it cannot translate, so it holds the removals and nothing else.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: ClientTrafficPolicy
 metadata:
   name: edge
   namespace: envoy-gateway-system
   annotations:
-    argocd.argoproj.io/sync-wave: "-1"
+    # The Gateway's own wave, never before it: Envoy Gateway writes no status
+    # on a policy whose Gateway is not there yet, Argo CD holds the policy
+    # Progressing until it has one, and an earlier wave then never reaches the
+    # Gateway, so a fresh install never converges (workspace TODO 941, install
+    # conformance run irgke-m-5q8wd, template v0.1.78). In one wave Argo CD
+    # applies both before it waits on either.
+    argocd.argoproj.io/sync-wave: "0"
 spec:
   targetRefs:
     - group: gateway.networking.k8s.io
@@ -321,6 +460,8 @@ spec:
   headers:
     earlyRequestHeaders:
       remove:
+        - X-Infrared-Checked
+[[- if and $infrared .EdgeProofSecret ]]
         - X-Infrared-Edge-Proof
 [[- end ]]
 [[- else -]]

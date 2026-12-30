@@ -1,0 +1,44 @@
+[[- $on := true ]][[ range .Disabled ]][[ if eq . "api-priority" ]][[ $on = false ]][[ end ]][[ end ]]
+[[- if not $on -]]
+# api-priority is left out: the Installation names it among its disabled
+# components (INFRARED_DISABLED_COMPONENTS), so this file holds no objects.
+[[- else -]]
+# The lane the platform's controllers renew their leases in
+# (components/api-priority): a PriorityLevelConfiguration and the FlowSchema
+# that sends those requests to it, so that a crowd at the Kubernetes API does
+# not cost a controller its lease. Wave 1: before the first controller (10).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: api-priority
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: infrared-gitops
+    infrared.darkshift.io/layer: gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: [[ .GitopsRepoURL ]]
+    targetRevision: [[ .DefaultBranch ]]
+    path: components/api-priority
+  destination:
+    server: https://kubernetes.default.svc
+    # Both objects belong to the cluster, not to a namespace.
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+[[- end ]]

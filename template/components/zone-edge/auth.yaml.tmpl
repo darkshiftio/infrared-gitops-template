@@ -38,6 +38,7 @@ spec:
       labels:
         app.kubernetes.io/name: edge-auth
     spec:
+      priorityClassName: system-cluster-critical
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -119,6 +120,21 @@ spec:
       port: 80
       targetPort: http
       protocol: TCP
+---
+# A drain keeps one replica, and with it the sign-in check, up. A pod that is not ready never holds the drain back.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: edge-auth
+  namespace: envoy-gateway-system
+  labels:
+    app.kubernetes.io/name: edge-auth
+spec:
+  minAvailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: edge-auth
 [[- else -]]
 # No workload cluster has an edge of its own (ADR 0104 D2): no edge-auth.
 [[- end ]]

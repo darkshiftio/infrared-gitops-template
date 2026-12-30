@@ -29,7 +29,8 @@
 # node's own disk ([[ if eq .Cloud "gcp" ]]on Google Cloud a persistent disk that follows it[[ else ]]hostPath[[ end ]]), two filers and two S3 gateways, each on a node of its own.
 # Every file is written to two volume servers (replication 001), so with
 # SeaweedFS stopped on any one node every object still reads; the masters copy
-# what a lost node held back to two nodes (volume.fix.replication). The data is
+# what a lost node held back to two nodes (volume.fix.replication), and even out
+# how full the servers are (volume.balance). The data is
 # under /var/lib/seaweedfs on each node, never on a cloud volume. The filers
 # keep every entry in the platform's Postgres (database seaweedfs).
 [[- end ]]
@@ -185,6 +186,16 @@ spec:
             # The leader copies under-replicated volumes back to two servers,
             # e.g. after a node is replaced, every 17 minutes. No erasure
             # coding: it needs more servers than three nodes give.
+            #
+            # Then it moves volumes from the fullest server to the emptiest,
+            # ten a run at the most and 50 MB a second, until they are as full
+            # as each other to within a volume. The copies of a replaced node
+            # land on the servers that stayed, and nothing else moves them
+            # back; one server under minFreeSpacePercent (below) refuses every
+            # push that wants it, whatever room the others have (workspace TODO
+            # 1055). A volume whose copy fails ends that run and is tried again
+            # in the next: the alert InfraredStoresDisksUneven says when that
+            # does not help.
 [[- end ]]
             config: |-
               [master.maintenance]
@@ -193,6 +204,9 @@ spec:
                 volume.deleteEmpty -quietFor=24h -apply
                 volume.fix.replication -apply
                 s3.clean.uploads -timeAgo=24h
+[[- if not $single ]]
+                volume.balance -byDiskUsage -volumesPerExec=10 -ioBytePerSecond=50000000 -apply
+[[- end ]]
                 unlock
               """
               sleep_minutes = 17
@@ -251,8 +265,11 @@ spec:
             minFreeSpacePercent: 10
             extraEnvironmentVars:
               # Go collects garbage harder as the heap nears this, well under
-              # the 3Gi limit: without it the heap overshot the limit between
-              # collections and the kernel killed the server.
+              # the 4Gi limit: without it the heap overshot the limit between
+              # collections and the kernel killed the server. It counts what
+              # the Go runtime holds and nothing else, so the limit stays
+              # 1.5Gi above it for the cache and kernel memory the server
+              # also holds.
               GOMEMLIMIT: 2560MiB
 [[- if .StoresSecurity ]]
               # A write or a delete needs a token the master or a filer signed.
@@ -272,13 +289,20 @@ spec:
               - -concurrentDownloadLimitMB=256
             # At 1Gi all three volume servers were OOMKilled while a build
             # pushed an 838 MB layer (infrared-cp-google, 2026-11-11), failing
-            # the registry's writes with 500s.
+            # the registry's writes with 500s. At 3Gi, with the caps above, a
+            # server was still OOMKilled on 2026-11-29, 12-09 and 12-15, and in
+            # the week to 12-17 the busiest one's working set reached 2.9Gi
+            # (2.5Gi of it anonymous memory, which GOMEMLIMIT holds there).
+            # Each kill left a volume whose data file runs past its last
+            # index entry, which SeaweedFS 4.48 loads read-only: 65 volumes on
+            # that install. The limit is a ceiling and the request stays
+            # 128Mi, so nothing more is reserved.
             resources:
               requests:
                 cpu: 50m
                 memory: 128Mi
               limits:
-                memory: 3Gi
+                memory: 4Gi
           filer:
             replicas: [[ if $single ]]1[[ else ]]2[[ end ]]
             # As the master's (above); the chart's bucket hook takes these too.

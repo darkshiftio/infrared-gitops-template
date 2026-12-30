@@ -1331,6 +1331,130 @@ func TestEdgeProof(t *testing.T) {
 	}
 }
 
+// How often one visitor may ask: VisitorLimit loads from the operator's Data by
+// its Go name, absent is none, and it is refused unless both figures and the
+// header's name are there, on a gateway edge visitors reach from outside.
+// Rendered, the edge's policy holds the limit, Infrared's own name has one of
+// its own, a zone edge has the zones', and each Envoy counts before the
+// sign-in check.
+func TestVisitorLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.json")
+	load := func(body string) VisitorLimit {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var d Data
+		if err := mergeDataFile(&d, path); err != nil {
+			t.Fatal(err)
+		}
+		return d.VisitorLimit
+	}
+	limit := VisitorLimit{Header: "CF-Connecting-IP", Infrared: 600, Zones: 1200, Spare: "192[.]0[.]2[.][0-9]+"}
+	if got := load(`{"clusterName": "c1", "VisitorLimit": {"Header": "CF-Connecting-IP", "Infrared": 600, "Zones": 1200, "Spare": "192[.]0[.]2[.][0-9]+"}}`); got != limit {
+		t.Errorf("loaded %+v, want %+v", got, limit)
+	}
+	if got := load(`{"clusterName": "c1"}`); got != (VisitorLimit{}) {
+		t.Errorf("an operator's data without it loaded %+v, want none", got)
+	}
+
+	base := Data{ClusterName: "c1", ClusterFlavor: "k3s", GitopsRepoURL: "https://github.com/acme/gitops",
+		DefaultBranch: "main", InfraredChartRepo: "ghcr.io/darkshiftio/charts", InfraredChartVersion: "0.1.0",
+		InfraredNamespace: "infrared", TemplateVersion: "v0.1.0", Edge: "gateway", PlatformDomain: "darkshift.cloud",
+		InfraredHost: "infrared.darkshift.io", TunnelID: "6ff42ae2-765d-4adf-8112-31c55c1551ef",
+		ZoneEdges: []ZoneEdge{{Cluster: "zone-a", TunnelID: "0a1b2c3d-1111-4222-8333-444455556666"}}, VisitorLimit: limit}
+	for _, c := range []struct {
+		name          string
+		change        func(*Data)
+		wantValidated bool
+	}{
+		{"none", func(d *Data) { d.VisitorLimit = VisitorLimit{} }, true},
+		{"on a gateway edge", func(*Data) {}, true},
+		{"counted alone, with no address spared", func(d *Data) { d.VisitorLimit.Count, d.VisitorLimit.Spare = true, "" }, true},
+		{"no header", func(d *Data) { d.VisitorLimit.Header = "" }, false},
+		{"a header with a space", func(d *Data) { d.VisitorLimit.Header = "CF Connecting" }, false},
+		{"no figure for Infrared", func(d *Data) { d.VisitorLimit.Infrared = 0 }, false},
+		{"no figure for the zones", func(d *Data) { d.VisitorLimit.Zones = 0 }, false},
+		{"an expression that does not compile", func(d *Data) { d.VisitorLimit.Spare = "192[.]0[" }, false},
+		{"an expression past 1024 characters", func(d *Data) { d.VisitorLimit.Spare = strings.Repeat("a", 1025) }, false},
+		{"an expression of two lines", func(d *Data) { d.VisitorLimit.Spare = "a\nb" }, false},
+		{"on Traefik", func(d *Data) { d.Edge, d.TunnelID, d.ZoneEdges = "traefik", "", nil }, false},
+		{"on the private edge", func(d *Data) { d.TunnelID, d.PrivateEdge, d.ZoneEdges = "", true, nil }, false},
+	} {
+		d := base
+		c.change(&d)
+		if err := validate(d); (err == nil) != c.wantValidated {
+			t.Errorf("%s: validate = %v, want validated %t", c.name, err, c.wantValidated)
+		}
+	}
+
+	const edge, zoneEdge, first = "components/edge/gateway.yaml", "components/zone-edge/gateway.yaml",
+		"  filterOrder:\n    - name: envoy.filters.http.local_ratelimit\n      before: envoy.filters.http.ext_authz\n"
+	render := func(d Data) (string, string) {
+		t.Helper()
+		out := filepath.Join(t.TempDir(), "out")
+		if _, err := Render(filepath.Join("..", "..", "template"), out, d); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range []string{edge, zoneEdge} {
+			b, err := os.ReadFile(filepath.Join(out, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, string(b))
+		}
+		return got[0], got[1]
+	}
+	// policy is the BackendTrafficPolicy name of file, "" where there is none.
+	policy := func(file, name string) string {
+		for doc := range strings.SplitSeq(file, "\n---\n") {
+			if strings.Contains(doc, "\nkind: BackendTrafficPolicy\n") && strings.Contains(doc, "\n  name: "+name+"\n") {
+				return doc
+			}
+		}
+		return ""
+	}
+	onEdge, onZone := render(base)
+	for what, c := range map[string]struct {
+		policy string
+		wants  []string
+	}{
+		"the edge":            {policy(onEdge, "edge"), []string{"requests: 1200\n", "requestTimeout: 0s\n"}},
+		"Infrared's own name": {policy(onEdge, "edge-infrared"), []string{"requests: 600\n", "requestTimeout: 0s\n", "sectionName: infrared-https\n"}},
+		"a zone edge":         {policy(onZone, "edge"), []string{"requests: 1200\n"}},
+	} {
+		for _, want := range append(c.wants, "- name: CF-Connecting-IP\n                  type: Distinct\n",
+			"value: \"192[.]0[.]2[.][0-9]+\"\n                  invert: true\n", "shadowMode: false\n", "unit: Minute\n") {
+			if !strings.Contains(c.policy, want) {
+				t.Errorf("%s: its policy lacks %q:\n%s", what, want, c.policy)
+			}
+		}
+	}
+	for what, file := range map[string]string{edge: onEdge, zoneEdge: onZone} {
+		if !strings.Contains(file, first) {
+			t.Errorf("%s: Envoy does not count before the sign-in check", what)
+		}
+	}
+	counted := base
+	counted.VisitorLimit.Count, counted.VisitorLimit.Spare, counted.SignInPrivate = true, "", true
+	countedEdge, _ := render(counted)
+	if p := policy(countedEdge, "edge"); !strings.Contains(p, "shadowMode: true\n") || strings.Contains(p, "RegularExpression") {
+		t.Errorf("counted alone, with no address spared:\n%s", p)
+	}
+	if p := policy(countedEdge, "edge-infrared"); p != "" {
+		t.Errorf("Infrared's own name is kept off the edge and has a limit there:\n%s", p)
+	}
+	off := base
+	off.VisitorLimit = VisitorLimit{}
+	offEdge, offZone := render(off)
+	for what, file := range map[string]string{edge: offEdge, zoneEdge: offZone} {
+		if strings.Contains(file, "rateLimit") || strings.Contains(file, "filterOrder") {
+			t.Errorf("%s: a limit renders without VisitorLimit", what)
+		}
+	}
+}
+
 // The caps (workspace TODO 473): each loads from the operator's Data by its Go
 // name, absent is off, as an operator from before them leaves them out, and
 // each is refused unless it is one line of JSON the chart's block takes.
@@ -1936,6 +2060,81 @@ func TestTenantStores(t *testing.T) {
 	}
 }
 
+// The budget of a cluster's own DNS (workspace TODO 1455): GKE runs two kube-dns
+// pods with none, so replacing machines can end both at once. This cluster gets
+// it where its nodes are Google Cloud's, and each workload cluster with an edge
+// of its own whatever the cloud here. It never takes in EKS's CoreDNS, which has
+// a budget already: a pod under two can never be evicted.
+func TestClusterDNS(t *testing.T) {
+	base := Data{ClusterName: "c1", ClusterFlavor: "k3s", GitopsRepoURL: "https://github.com/acme/gitops",
+		DefaultBranch: "main", InfraredChartRepo: "ghcr.io/darkshiftio/charts", InfraredChartVersion: "0.1.0",
+		InfraredNamespace: "infrared", TemplateVersion: "v0.1.0", Edge: "gateway", PlatformDomain: "darkshift.cloud",
+		InfraredHost: "infrared.darkshift.io", TunnelID: "6ff42ae2-765d-4adf-8112-31c55c1551ef"}
+	zones := []ZoneEdge{{Cluster: "zone-a", TunnelID: "0a1b2c3d-1111-4222-8333-444455556666"},
+		{Cluster: "zone-b", TunnelID: "0b1b2c3d-1111-4222-8333-444455556666"}}
+	// What render returns: the Applications, the budget and the AppProjects.
+	render := func(change func(*Data)) (apps, budget, projects string) {
+		t.Helper()
+		d := base
+		change(&d)
+		if err := validate(d); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(t.TempDir(), "out")
+		if _, err := Render(filepath.Join("..", "..", "template"), out, d); err != nil {
+			t.Fatal(err)
+		}
+		read := func(f string) string {
+			b, err := os.ReadFile(filepath.Join(out, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b)
+		}
+		return read("registry/clusters/c1/components/cluster-dns.yaml"), read("components/cluster-dns/budget.yaml"),
+			read("components/appprojects/appprojects.yaml")
+	}
+	here := "  project: platform\n"
+	there := func(cluster string) string { return "    name: " + cluster + "\n    namespace: kube-system\n" }
+	for _, c := range []struct {
+		name     string
+		change   func(*Data)
+		here     int
+		clusters []string
+	}{
+		{"no cloud", func(*Data) {}, 0, nil},
+		{"AWS", func(d *Data) { d.Cloud = "aws" }, 0, nil},
+		{"Google Cloud", func(d *Data) { d.Cloud = "gcp" }, 1, nil},
+		{"Google Cloud, disabled", func(d *Data) { d.Cloud, d.ZoneEdges, d.Disabled = "gcp", zones, []string{"cluster-dns"} }, 0, nil},
+		{"zone edges alone", func(d *Data) { d.ZoneEdges = zones }, 0, []string{"zone-a", "zone-b"}},
+		{"Google Cloud with zone edges", func(d *Data) { d.Cloud, d.ZoneEdges = "gcp", zones }, 1, []string{"zone-a", "zone-b"}},
+	} {
+		apps, _, projects := render(c.change)
+		if n := strings.Count(apps, "kind: Application\n"); n != c.here+len(c.clusters) || strings.Count(apps, "path: components/cluster-dns\n") != n {
+			t.Errorf("%s: %d Applications, want %d, each of components/cluster-dns", c.name, n, c.here+len(c.clusters))
+		}
+		if strings.Count(apps, here) != c.here || strings.Count(apps, "    server: https://kubernetes.default.svc\n    namespace: kube-system\n") != c.here {
+			t.Errorf("%s: this cluster's Application is there %d times, want %d", c.name, strings.Count(apps, here), c.here)
+		}
+		for _, cluster := range c.clusters {
+			if !strings.Contains(apps, there(cluster)) {
+				t.Errorf("%s: no Application puts the budget on %s", c.name, cluster)
+			}
+			// Without this Argo CD refuses the Application.
+			if !strings.Contains(projects, "    - name: "+cluster+"\n      namespace: kube-system\n") {
+				t.Errorf("%s: the AppProject zone-edges does not let it onto %s", c.name, cluster)
+			}
+		}
+	}
+	_, budget, _ := render(func(*Data) {})
+	for _, want := range []string{"kind: PodDisruptionBudget\n", "  namespace: kube-system\n", "  maxUnavailable: 1\n", "      k8s-app: kube-dns\n",
+		"  unhealthyPodEvictionPolicy: AlwaysAllow\n", "      - key: eks.amazonaws.com/component\n        operator: DoesNotExist\n"} {
+		if !strings.Contains(budget, want) {
+			t.Errorf("the budget lacks %q", want)
+		}
+	}
+}
+
 // Each workload cluster's own edge (infrared-docs-internal ADR 0104 D2): the
 // operator hands ZoneEdges by its Go name, absent is none; they need a gateway
 // edge with a platform domain and Infrared's own name, and no private edge;
@@ -1991,6 +2190,7 @@ func TestZoneEdges(t *testing.T) {
 	files := []string{"registry/clusters/c1/components/zone-edges.yaml", "components/zone-edge/kustomization.yaml",
 		"components/zone-edge/gateway.yaml", "components/zone-edge/tunnel.yaml", "components/zone-edge/auth.yaml",
 		"components/zone-edge/edge-auth.conf",
+		"components/zone-edge-critical/kustomization.yaml", "components/zone-edge-critical/quota.yaml",
 		"components/zone-metrics/kustomization.yaml", "components/zone-metrics/reader.yaml"}
 	render := func(d Data) map[string]string {
 		t.Helper()
@@ -2048,13 +2248,49 @@ func TestZoneEdges(t *testing.T) {
 	// Rollouts that fit on the cluster's system nodes (workspace TODO 1123): the controller's and the proxy's add no
 	// pod, and the proxy keeps two replicas with a budget of one, so one serves through a rollout or a drain.
 	surge0 := "type: RollingUpdate\n%[1]srollingUpdate:\n%[1]s  maxSurge: 0\n%[1]s  maxUnavailable: 1\n"
-	if want := "deployment:\n            envoyGateway:\n              strategy:\n                " +
+	if want := "deployment:\n            priorityClassName: system-cluster-critical\n            envoyGateway:\n              strategy:\n                " +
 		fmt.Sprintf(surge0, "                "); strings.Count(apps, want) != len(two) {
 		t.Errorf("zone-edges.yaml: each cluster's Envoy Gateway controller rolls with maxSurge 0, maxUnavailable 1 (%q):\n%s", want, apps)
 	}
 	if gw, want := got["components/zone-edge/gateway.yaml"], "replicas: 2\n        strategy:\n          "+
-		fmt.Sprintf(surge0, "          ")+"      envoyPDB:\n        minAvailable: 1\n"; !strings.Contains(gw, want) {
+		fmt.Sprintf(surge0, "          ")+"        pod:\n"; !strings.Contains(gw, want) || !strings.Contains(gw, "      envoyPDB:\n        minAvailable: 1\n") {
 		t.Errorf("gateway.yaml: the EnvoyProxy keeps 2 replicas, rolls with maxSurge 0, maxUnavailable 1, and a budget of 1 (%q):\n%s", want, gw)
+	}
+	// Nothing that empties one node takes both proxies, nor both of cloudflared's pods: each of the two asks for a node
+	// without the other.
+	apart := func(indent string, labels ...string) string {
+		s := indent + "affinity:\n" + indent + "  podAntiAffinity:\n" + indent + "    requiredDuringSchedulingIgnoredDuringExecution:\n" +
+			indent + "      - labelSelector:\n" + indent + "          matchLabels:\n"
+		for _, l := range labels {
+			s += indent + "            " + l + "\n"
+		}
+		return s + indent + "        topologyKey: kubernetes.io/hostname\n"
+	}
+	for f, want := range map[string]string{
+		"components/zone-edge/gateway.yaml": apart("          ", "gateway.envoyproxy.io/owning-gateway-name: edge",
+			"gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway-system"),
+		"components/zone-edge/tunnel.yaml": apart("      ", "app.kubernetes.io/name: cloudflared"),
+	} {
+		if !strings.Contains(got[f], want) {
+			t.Errorf("%s: the two replicas never share a node (%q):\n%s", f, want, got[f])
+		}
+	}
+	// The cloud's own pods, replaced on every node by an upgrade, do not take the edge's room first: each of its workloads
+	// has the critical class, and the quota without which GKE refuses it there is in place before the first of them.
+	for _, f := range []string{"components/zone-edge/gateway.yaml", "components/zone-edge/tunnel.yaml", "components/zone-edge/auth.yaml"} {
+		if strings.Count(got[f], " priorityClassName: system-cluster-critical\n") != 1 {
+			t.Errorf("%s: its pods are system-cluster-critical:\n%s", f, got[f])
+		}
+	}
+	for app := range strings.SplitSeq(apps, "\n---\n") {
+		if controller := strings.Contains(app, "chart: gateway-helm\n"); controller != strings.Contains(app, "      path: components/zone-edge-critical\n") {
+			t.Errorf("zone-edges.yaml: the controller's Application, and no other, applies components/zone-edge-critical:\n%s", app)
+		}
+	}
+	if q := got["components/zone-edge-critical/quota.yaml"]; !strings.Contains(q, "kind: ResourceQuota\n") || !strings.Contains(q, "  namespace: envoy-gateway-system\n") ||
+		!strings.Contains(q, "    argocd.argoproj.io/sync-wave: \"-1\"\n") ||
+		!strings.Contains(q, "      - scopeName: PriorityClass\n        operator: In\n        values: [system-cluster-critical]\n") {
+		t.Errorf("quota.yaml: admits the class in the edge's namespace, before the controller:\n%s", q)
 	}
 	if strings.Count(apps, "project: zone-edges\n") != 6 || strings.Contains(apps, mgmt) {
 		t.Errorf("zone-edges.yaml: every Application in zone-edges, and never the management cluster's tunnel:\n%s", apps)
@@ -2072,16 +2308,36 @@ func TestZoneEdges(t *testing.T) {
 	if !strings.Contains(got["components/zone-edge/gateway.yaml"], "hostname: \"*.darkshift.cloud\"") {
 		t.Error("gateway.yaml: the listener takes *.darkshift.cloud")
 	}
+	// The one ClientTrafficPolicy, for the Gateway as a whole: a client's own X-Infrared-Checked goes before routing.
+	if gw, want := got["components/zone-edge/gateway.yaml"], "  targetRefs:\n    - group: gateway.networking.k8s.io\n      kind: Gateway\n"+
+		"      name: edge\n  headers:\n    earlyRequestHeaders:\n      remove:\n        - X-Infrared-Checked\n"; !strings.HasSuffix(gw, want) ||
+		strings.Count(gw, "kind: ClientTrafficPolicy\n") != 1 {
+		t.Errorf("gateway.yaml: the ClientTrafficPolicy edge drops a client's X-Infrared-Checked, and nothing else (%q):\n%s", want, gw)
+	}
 	// edge-auth's ConfigMap is kustomize's, named by its contents, so a change to nginx.conf rolls the pods.
 	if k := got["components/zone-edge/kustomization.yaml"]; !strings.Contains(k, "configMapGenerator:\n  - name: edge-auth\n") ||
 		!strings.Contains(k, "      - nginx.conf=edge-auth.conf\n") || strings.Contains(got["components/zone-edge/auth.yaml"], "kind: ConfigMap") {
 		t.Errorf("zone-edge: edge-auth's ConfigMap comes from configMapGenerator alone:\n%s", k)
 	}
+	// A drain takes one of edge-auth's two pods at a time.
+	if a, want := got["components/zone-edge/auth.yaml"], "kind: PodDisruptionBudget\nmetadata:\n  name: edge-auth\n"; !strings.Contains(a, "  replicas: 2\n") ||
+		!strings.Contains(a, want) || !strings.Contains(a, "  minAvailable: 1\n  unhealthyPodEvictionPolicy: AlwaysAllow\n") {
+		t.Errorf("auth.yaml: edge-auth keeps 2 replicas and a budget of 1 (%q):\n%s", want, a)
+	}
 	auth := got["components/zone-edge/edge-auth.conf"]
-	for _, want := range []string{"set $ir_api https://infrared.darkshift.io;", "proxy_set_header X-Forwarded-Host $host;",
-		"rewrite ^ /api/v1/auth/preview? break;", "proxy_set_header Authorization \"\";", "proxy_ssl_verify on;", "proxy_ssl_verify_depth 4;"} {
+	for _, want := range []string{"proxy_set_header X-Forwarded-Host $host;", "rewrite ^ /api/v1/auth/preview? break;",
+		"proxy_set_header Authorization \"\";", "proxy_ssl_verify on;", "proxy_ssl_verify_depth 4;"} {
 		if !strings.Contains(auth, want) {
 			t.Errorf("edge-auth.conf lacks %q", want)
+		}
+	}
+	// Every check goes over connections to the API that stay open. An address in a variable, or a location without HTTP/1.1
+	// and an empty Connection, opens one for each check. The API's address is nginx's to follow then, and a lookup that failed
+	// as it started is asked again after resolver_timeout, 30s by default.
+	for _, want := range []string{"server infrared.darkshift.io:443 resolve max_fails=0;", "    keepalive 64;\n", "proxy_http_version 1.1;",
+		"proxy_set_header Connection \"\";", "proxy_pass https://infrared_api;", "  resolver_timeout 2s;\n"} {
+		if !strings.Contains(auth, want) {
+			t.Errorf("edge-auth.conf keeps no connection open for the checks: it lacks %q", want)
 		}
 	}
 }

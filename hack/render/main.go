@@ -151,6 +151,14 @@ type Data struct {
 	// and without PrivateEdge; empty, it leaves them out of the data and
 	// nothing renders.
 	ZoneEdges []ZoneEdge `json:"ZoneEdges,omitempty"`
+	// VisitorLimit is how often one visitor may ask at the edge, on a gateway
+	// edge that is not private: the operator's INFRARED_EDGE_VISITOR_LIMIT,
+	// the Infrared chart's edge.visitorLimit. The Gateway's
+	// BackendTrafficPolicy then holds each visitor to so many requests a
+	// minute, on the management cluster's edge and on each of ZoneEdges', and
+	// Envoy counts before the sign-in check. The zero value, with no Header,
+	// renders as before, and an operator leaves it out of the data.
+	VisitorLimit VisitorLimit `json:"VisitorLimit,omitzero"`
 	// TunnelPublish is spec.tunnel.publish with TunnelMode beside: the
 	// Gateway edge carries external-dns's target annotation under both
 	// prefixes (external-dns.alpha.kubernetes.io/ and external-dns.kubernetes.io/),
@@ -176,7 +184,7 @@ type Data struct {
 	// only on a request that came through the edge (workspace TODO 473, F4;
 	// infrared-docs-internal ADR 0066 D2). The infrared route then has a first
 	// rule for the API's paths with the HTTPRouteFilter infrared-edge-proof,
-	// and the ClientTrafficPolicy edge strips any copy a client sent. ""
+	// and the ClientTrafficPolicy edge strips any copy of it a client sent. ""
 	// renders as before, and an operator leaves it out of the data.
 	EdgeProofSecret string `json:"EdgeProofSecret,omitempty"`
 	// PrivateEdge is the Installation's spec.privateEdge on a gateway edge
@@ -602,6 +610,23 @@ type ZoneEdge struct {
 	TunnelID string `json:"TunnelID"`
 }
 
+// VisitorLimit holds one visitor to so many requests a minute at the edge.
+type VisitorLimit struct {
+	// Header names a visitor: the header the proxy in front of the edge puts
+	// the visitor's address in, CF-Connecting-IP behind Cloudflare. A request
+	// without it is not counted. "" is no limit.
+	Header string `json:"Header"`
+	// Infrared and Zones are the requests a minute one visitor may make to
+	// Infrared's own name, and to one route of any other name, in each Envoy.
+	Infrared int `json:"Infrared"`
+	Zones    int `json:"Zones"`
+	// Count counts and refuses nobody.
+	Count bool `json:"Count,omitempty"`
+	// Spare is a regular expression (RE2) for the whole of Header's value: the
+	// addresses that are never counted. "" spares none.
+	Spare string `json:"Spare,omitempty"`
+}
+
 type Telemetry struct {
 	URL      string `json:"URL"`
 	Platform string `json:"Platform"`
@@ -902,6 +927,8 @@ func main() {
 		"SignInPrivate: Infrared's own name kept off the edge; needs -edge gateway, -platform-domain and -infrared-host")
 	flag.StringVar(&d.EdgeProofSecret, "edge-proof-secret", "",
 		"EdgeProofSecret: the Secret in -namespace whose key credential the edge stamps on requests for Infrared's API (INFRARED_EDGE_PROOF_SECRET); needs -edge gateway and -infrared-host (empty: no stamp)")
+	flag.Var(jsonFlag[VisitorLimit]{&d.VisitorLimit, "visitor-limit"}, "visitor-limit",
+		`VisitorLimit, as JSON: {"Header": "CF-Connecting-IP", "Infrared": 600, "Zones": 1200, "Count": false, "Spare": "192[.]0[.]2[.][0-9]+"}, the requests a minute one visitor may make at the edge; needs -edge gateway, never with -private-edge (empty: no limit)`)
 	flag.BoolVar(&d.PrivateEdge, "private-edge", false,
 		"PrivateEdge: the edge inside the cluster alone, on its own certificate authority, with no tunnel and no public name; needs -edge gateway, never with -tunnel-id")
 	flag.StringVar(&d.ImageRegistry, "image-registry", "", "ImageRegistry: the registry of Infrared's images, e.g. ghcr.io/darkshiftio (empty keeps the chart's)")
@@ -1037,6 +1064,7 @@ func mergeDataFile(d *Data, path string) error {
 		"org-labels":             func() { d.OrgLabels = explicit.OrgLabels },
 		"sign-in-private":        func() { d.SignInPrivate = explicit.SignInPrivate },
 		"edge-proof-secret":      func() { d.EdgeProofSecret = explicit.EdgeProofSecret },
+		"visitor-limit":          func() { d.VisitorLimit = explicit.VisitorLimit },
 		"private-edge":           func() { d.PrivateEdge = explicit.PrivateEdge },
 		"image-registry":         func() { d.ImageRegistry = explicit.ImageRegistry },
 		"images":                 func() { d.Images = explicit.Images },
@@ -1139,6 +1167,7 @@ func validate(d Data) error {
 	errs = append(errs, validateZoneEdges(d)...)
 	errs = append(errs, validateEdgeProof(d)...)
 	errs = append(errs, validatePrivateEdge(d)...)
+	errs = append(errs, validateVisitorLimit(d)...)
 	for name, v := range map[string]string{"PlatformDomain": d.PlatformDomain, "InfraredHost": d.InfraredHost} {
 		if strings.ContainsAny(v, "/: *") || strings.HasPrefix(v, ".") || strings.HasSuffix(v, ".") {
 			errs = append(errs, fmt.Errorf("%s must be a bare DNS name, got %q", name, v))
@@ -1494,6 +1523,35 @@ func validateEdgeProof(d Data) []error {
 	}
 	if d.SignInPrivate {
 		errs = append(errs, errors.New("EdgeProofSecret takes no SignInPrivate: with Infrared's own name off the edge, no route of Infrared's stamps the proof"))
+	}
+	return errs
+}
+
+// headerName is an HTTP header's name as Envoy Gateway's policies take it.
+var headerName = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,256}$")
+
+// validateVisitorLimit checks VisitorLimit: none, or a header's name with both
+// figures above zero, only on a gateway edge, the one whose Envoy counts, and
+// never with PrivateEdge, which no visitor from outside reaches. Spare is one
+// line of at most 1,024 characters, as the policy's header match takes it, and
+// a regular expression that compiles.
+func validateVisitorLimit(d Data) []error {
+	l := d.VisitorLimit
+	if l == (VisitorLimit{}) {
+		return nil
+	}
+	var errs []error
+	if !headerName.MatchString(l.Header) {
+		errs = append(errs, fmt.Errorf("VisitorLimit.Header must be a header's name, e.g. CF-Connecting-IP, got %q", l.Header))
+	}
+	if l.Infrared < 1 || l.Zones < 1 {
+		errs = append(errs, fmt.Errorf("VisitorLimit.Infrared and VisitorLimit.Zones must each be 1 request a minute or more, got %d and %d", l.Infrared, l.Zones))
+	}
+	if _, err := regexp.Compile(l.Spare); err != nil || len(l.Spare) > 1024 || strings.ContainsAny(l.Spare, "\r\n") {
+		errs = append(errs, fmt.Errorf("VisitorLimit.Spare must be one regular expression of at most 1024 characters, got %d: %v", len(l.Spare), err))
+	}
+	if d.Edge != "gateway" || d.PrivateEdge {
+		errs = append(errs, errors.New("VisitorLimit needs Edge gateway and no PrivateEdge: only an edge that visitors reach from outside counts them"))
 	}
 	return errs
 }

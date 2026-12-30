@@ -1,0 +1,6 @@
+# The lane the platform's controllers renew their leases in (the `api-priority`
+# Application, wave 1). See leases.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - leases.yaml

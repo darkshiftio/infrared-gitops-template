@@ -8,7 +8,10 @@
 # in. A rollout replaces one replica at a time and adds none (maxSurge 0,
 # maxUnavailable 1), as cloudflared's does, so it fits on nodes with no room for
 # a third pod while the other serves (workspace TODO 1123); the budget keeps
-# one serving through a node's drain. The visitor's TLS ends at Cloudflare, and cloudflared reaches Envoy over
+# one serving through a node's drain. The two never share a node, as
+# cloudflared's never do, so nothing that empties one node takes both, and they
+# rank with the cluster's own critical pods (components/zone-edge-critical). The
+# visitor's TLS ends at Cloudflare, and cloudflared reaches Envoy over
 # plain HTTP inside the cluster, so the listener needs no certificate and the
 # cluster no cert-manager. The listener keeps the name https, the section a
 # zone's HTTPRoute names (Infrared's generic chart, gateway.sectionName), so a
@@ -45,6 +48,16 @@ spec:
           rollingUpdate:
             maxSurge: 0
             maxUnavailable: 1
+        pod:
+          priorityClassName: system-cluster-critical
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      gateway.envoyproxy.io/owning-gateway-name: edge
+                      gateway.envoyproxy.io/owning-gateway-namespace: envoy-gateway-system
+                  topologyKey: kubernetes.io/hostname
       envoyPDB:
         minAvailable: 1
       # A fixed name, edge: cloudflared sends every request there.
@@ -54,6 +67,13 @@ spec:
   logging:
     level:
       default: warn
+[[- if .VisitorLimit.Header ]]
+  # The visitor's limit (the BackendTrafficPolicy edge below) counts before the
+  # sign-in check, as on the management cluster's edge.
+  filterOrder:
+    - name: envoy.filters.http.local_ratelimit
+      before: envoy.filters.http.ext_authz
+[[- end ]]
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
@@ -91,6 +111,105 @@ spec:
             matchExpressions:
               - key: infrared.darkshift.io/zone
                 operator: Exists
+---
+# No request timeout at the edge, as on the management cluster's. Envoy's own
+# default is 15 seconds a request, which would cut a zone's long answer: a slow
+# page, a big download, a stream.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: edge
+  namespace: envoy-gateway-system
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  timeout:
+    http:
+      requestTimeout: 0s
+[[- if .VisitorLimit.Header ]]
+  # One visitor's requests a minute to one route, in each Envoy: past it Envoy
+  # answers 429 until the minute has let some back in. A visitor is the address in
+  # [[ .VisitorLimit.Header ]]; a request without that header is not counted.
+  rateLimit:
+    local:
+      rules:
+        - clientSelectors:
+            - headers:
+                - name: [[ .VisitorLimit.Header ]]
+                  type: Distinct
+                  invert: false
+[[- if .VisitorLimit.Spare ]]
+                # The addresses that are never counted.
+                - name: [[ .VisitorLimit.Header ]]
+                  type: RegularExpression
+                  value: [[ quote .VisitorLimit.Spare ]]
+                  invert: true
+[[- end ]]
+          limit:
+            requests: [[ .VisitorLimit.Zones ]]
+            unit: Minute
+          # true counts and refuses nobody.
+          shadowMode: [[ .VisitorLimit.Count ]]
+          xRateLimitHeaders: "Off"
+  # Envoy's own 429 in words a person can read. An app's own 429 stays as the app
+  # wrote it: the match asks for Envoy's body, 18 bytes of plain text.
+  responseOverride:
+    - match:
+        statusCodes:
+          - type: Value
+            value: 429
+        responseHeaders:
+          - name: content-type
+            value:
+              type: Exact
+              value: text/plain
+          - name: content-length
+            value:
+              type: Exact
+              value: "18"
+      response:
+        contentType: text/plain; charset=utf-8
+        header:
+          set:
+            - name: Retry-After
+              value: "60"
+        body:
+          type: Inline
+          inline: Too many requests. Try again in a minute.
+[[- end ]]
+---
+# The header only the sign-in check may set on a visit, as on the management
+# cluster's edge: before routing, on every listener, a zone's ListenerSet
+# included, Envoy drops the X-Infrared-Checked a client sent. The check puts it
+# on a visit it let in to a zone behind sign-in, and the zone's route may ask
+# for it. Its other settings stay at the listeners' defaults. Envoy Gateway
+# takes one ClientTrafficPolicy for the Gateway as a whole, and one that names
+# a listener takes that listener over: a later policy for this edge keeps this
+# removal.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: edge
+  namespace: envoy-gateway-system
+  annotations:
+    # The Gateway's own wave, never before it: Envoy Gateway writes no status
+    # on a policy whose Gateway is not there yet, Argo CD holds the policy
+    # Progressing until it has one, and an earlier wave then never reaches the
+    # Gateway, so a fresh install never converges (workspace TODO 941, install
+    # conformance run irgke-m-5q8wd, template v0.1.78). In one wave Argo CD
+    # applies both before it waits on either.
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  headers:
+    earlyRequestHeaders:
+      remove:
+        - X-Infrared-Checked
 [[- else -]]
 # No workload cluster has an edge of its own (ADR 0104 D2): no Gateway.
 [[- end ]]

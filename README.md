@@ -63,9 +63,10 @@ Every `.tmpl` is executed against this value (JSON names equal Go names):
 | `.TunnelPublish` | absent or `false`, `true` | the Installation's `spec.tunnel.publish`, with `.TunnelMode` `beside`: the Gateway `edge` carries external-dns's target annotation under both prefixes, `<TunnelID>.cfargotunnel.com`, so external-dns publishes the edge's names as proxied CNAMEs to the tunnel instead of at the nodes' addresses; `false`, as before |
 | `.TunnelHostnames` | absent or `[]`, `["hooks.example.com", "support.example.com"]` | the Installation's `spec.tunnel.hostnames`, with `.TunnelID`, alone or beside (ADR 0090, workspace TODO 745): the other names a record sends to the tunnel, each served on the edge by a listener of its own this template does not render (a name a gitops repo outside it serves, and a zone's own address or a custom hostname once it moves onto the tunnel), sorted, each once, lower case and never `.InfraredHost`. cloudflared gives each a route of its own to Envoy by that name, and answers 404 for a name listed nowhere (see "Beside the nodes' own ports"); empty, the operator leaves it out of its data |
 | `.OrgLabels` | absent or `[]`, `["acme", "k7m2xq4d"]` | the Organizations' labels under `.PlatformDomain`, on a gateway edge where the Installation's `spec.previews.orgLabels` is on (ADR 0097): zone `z` of the org labelled `acme` answers at `<z>.acme.<PlatformDomain>`. The zones' listener and cloudflared's route, both `*.<PlatformDomain>`, take a name at any depth, but a wildcard certificate covers one label and cloudflared checks Envoy's certificate against each request's own name, so the certificate that names `*.<PlatformDomain>` (`edge`, or `edge-domain` with `.DomainTokenKey`) names `*.<label>.<PlatformDomain>` for each label too, and nothing else changes; sorted, each once, a lower-case DNS label of 3 to 32 characters; empty, the operator leaves it out of its data |
-| `.ZoneEdges` | absent or `[]`, `[{"Cluster": "google-zone-saas-v1", "TunnelID": "0a1b2c3d-1111-4222-8333-444455556666"}]` | the workload clusters that serve their zones' addresses through an edge of their own (ADR 0104 D2, ADR 0068 D11), on a gateway edge with `.PlatformDomain` and `.InfraredHost` and without `.PrivateEdge`: for each, `registry/clusters/__cluster__/components/zone-edges.yaml` gives the cluster, by its name in Argo CD and in the AppProject `zone-edges`, Envoy Gateway (wave 11) and `components/zone-edge` (wave 13): a Gateway `envoy-gateway-system/edge` whose one listener, `https`, takes `*.<PlatformDomain>` over plain HTTP from namespaces labelled `infrared.darkshift.io/zone` (TLS ends at Cloudflare), cloudflared on the cluster's own tunnel `TunnelID` (credentials in the Secret `envoy-gateway-system/cloudflared-credentials`, key `credentials.json`, which the operator copies there), and `edge-auth`, an nginx that turns Envoy's sign-in check into a `GET https://<InfraredHost>/api/v1/auth/preview` with `X-Forwarded-Host` and `X-Forwarded-Uri`. Every rollout there adds no pod, so it fits on system nodes with no room for one more (workspace TODO 1123): the Envoy Gateway controller (gateway-helm's `deployment.envoyGateway.strategy`), Envoy (the EnvoyProxy's `envoyDeployment.strategy`, two replicas, and `envoyPDB.minAvailable: 1`, so one serves through a rollout or a drain) and cloudflared each roll with `maxSurge: 0`, `maxUnavailable: 1`. Each also gets kube-state-metrics `8.6.0` (v2.21.0, by digest) and `components/zone-metrics` (wave 12, `zone-metrics-<cluster>`, namespace `infrared-metrics`): the ServiceAccount `infrared-metrics-reader`, whose token Secret of the same name the operator copies to the management cluster, allowed only `get` on `services/proxy` `kube-state-metrics:http`, so the management cluster's vmagent scrapes the zones' series through the cluster's API server (workspace TODO 972). Sorted by cluster, each once, a DNS label of at most 24 characters other than `.ClusterName`, each `TunnelID` a lower-case UUID other than `.TunnelID`; empty, the operator leaves it out of its data and every file it touches renders comments only |
+| `.ZoneEdges` | absent or `[]`, `[{"Cluster": "google-zone-saas-v1", "TunnelID": "0a1b2c3d-1111-4222-8333-444455556666"}]` | the workload clusters that serve their zones' addresses through an edge of their own (ADR 0104 D2, ADR 0068 D11), on a gateway edge with `.PlatformDomain` and `.InfraredHost` and without `.PrivateEdge`: for each, `registry/clusters/__cluster__/components/zone-edges.yaml` gives the cluster, by its name in Argo CD and in the AppProject `zone-edges`, Envoy Gateway (wave 11) and `components/zone-edge` (wave 13): a Gateway `envoy-gateway-system/edge` whose one listener, `https`, takes `*.<PlatformDomain>` over plain HTTP from namespaces labelled `infrared.darkshift.io/zone` (TLS ends at Cloudflare), cloudflared on the cluster's own tunnel `TunnelID` (credentials in the Secret `envoy-gateway-system/cloudflared-credentials`, key `credentials.json`, which the operator copies there), a ClientTrafficPolicy `edge` that drops a visitor's own `X-Infrared-Checked` (see "The headers only Infrared sets"), and `edge-auth`, an nginx that turns Envoy's sign-in check into a `GET https://<InfraredHost>/api/v1/auth/preview` with `X-Forwarded-Host` and `X-Forwarded-Uri`. Every rollout there adds no pod, so it fits on system nodes with no room for one more (workspace TODO 1123): the Envoy Gateway controller (gateway-helm's `deployment.envoyGateway.strategy`), Envoy (the EnvoyProxy's `envoyDeployment.strategy`, two replicas, and `envoyPDB.minAvailable: 1`, so one serves through a rollout or a drain) and cloudflared each roll with `maxSurge: 0`, `maxUnavailable: 1`. Envoy's two replicas never share a node, nor do cloudflared's, and all four (the controller, Envoy, cloudflared, `edge-auth`) are `system-cluster-critical`, so an upgrade of the control plane, whose own pods need room on every node, does not take theirs first: `components/zone-edge-critical`, which the controller's Application applies before it, is the ResourceQuota without which GKE refuses that class outside its own namespaces. Each also gets kube-state-metrics `8.6.0` (v2.21.0, by digest) and `components/zone-metrics` (wave 12, `zone-metrics-<cluster>`, namespace `infrared-metrics`): the ServiceAccount `infrared-metrics-reader`, whose token Secret of the same name the operator copies to the management cluster, allowed only `get` on `services/proxy` `kube-state-metrics:http`, so the management cluster's vmagent scrapes the zones' series through the cluster's API server (workspace TODO 972). Sorted by cluster, each once, a DNS label of at most 24 characters other than `.ClusterName`, each `TunnelID` a lower-case UUID other than `.TunnelID`; empty, the operator leaves it out of its data and every file it touches renders comments only |
 | `.SignInPrivate` | absent or `false`, `true` | the Installation's `spec.previews.signInPrivate`, in gateway mode with an `.InfraredHost` and a `.PlatformDomain` only (ADR 0090): Infrared's own name is kept off the edge, which renders no listener `infrared-http` or `infrared-https`, no route `infrared` and no parent `infrared-http` on `https-redirect` (so external-dns publishes nothing for it), no cloudflared route and no certificate name for it, and no edge's proof; the install's own private ingress serves the name. `.InfraredHost` stays set: Grafana's sign-in, the README and the `infrared` Application still name it (see "Infrared's name kept off the edge"); `false`, as before |
-| `.EdgeProofSecret` | absent or ``, `infrared-edge-proof` | the operator's `INFRARED_EDGE_PROOF_SECRET`, the Infrared chart's `api.clientAddressProof.enabled`, in gateway mode with an `.InfraredHost` only: the Secret in `.InfraredNamespace` whose key `credential` the edge stamps on every request for Infrared's API, as `X-Infrared-Edge-Proof`, so the API believes the client-address header (`CF-Connecting-IP`) only on a request that came through the edge (workspace TODO 473, F4; infrared-docs-internal ADR 0066 D2). The `infrared` route then has a first rule for the API's paths through the HTTPRouteFilter `infrared-edge-proof`, and the ClientTrafficPolicy `edge` strips a client's copy (see "The edge's proof"); the operator makes the Secret before it renders them. Empty, no stamp, as before |
+| `.EdgeProofSecret` | absent or ``, `infrared-edge-proof` | the operator's `INFRARED_EDGE_PROOF_SECRET`, the Infrared chart's `api.clientAddressProof.enabled`, in gateway mode with an `.InfraredHost` only: the Secret in `.InfraredNamespace` whose key `credential` the edge stamps on every request for Infrared's API, as `X-Infrared-Edge-Proof`, so the API believes the client-address header (`CF-Connecting-IP`) only on a request that came through the edge (workspace TODO 473, F4; infrared-docs-internal ADR 0066 D2). The `infrared` route then has a first rule for the API's paths through the HTTPRouteFilter `infrared-edge-proof`, and the ClientTrafficPolicy `edge` strips a client's copy of it too (see "The edge's proof"); the operator makes the Secret before it renders them. Empty, no stamp, as before |
+| `.VisitorLimit` | absent or none, `{"Header": "CF-Connecting-IP", "Infrared": 600, "Zones": 1200, "Spare": "192[.]0[.]2[.][0-9]+"}` | the operator's `INFRARED_EDGE_VISITOR_LIMIT`, the Infrared chart's `edge.visitorLimit`, in gateway mode without `.PrivateEdge` only: how often one visitor may ask. `Header` names the request header that holds a visitor's address; `Infrared` and `Zones` are the requests a minute one visitor may make to Infrared's own name and to one route of any other, in each Envoy; `Count` counts and refuses nobody; `Spare` is a regular expression for the whole of the header's value, the addresses that are never counted (see "How often one visitor may ask"). The operator hands it only with a `Header`, and leaves it out of its data otherwise: no limit, as before |
 | `.PrivateEdge` | absent or `false`, `true` | the Installation's `spec.privateEdge`, in gateway mode only (infrared-docs-internal ADR 0100 D2): the edge serves its names inside the cluster alone, with no Cloudflare Tunnel and no public name. It renders as behind a tunnel without cloudflared: Envoy binds no node's ports behind the ClusterIP Service `edge`, the Gateway's certificate comes from the certificate authority inside the cluster, and external-dns, external-dns-domain and Cloudflare's origin issuer are left out, so no Cloudflare token is read, not even `.DomainTokenKey`'s; the `infrared` Application carries `installation.privateEdge: true` (see "The private edge"). The operator hands it only on a gateway edge, with no tunnel and no custom hostnames; were either there all the same, the private edge wins and every file renders as without them. `false`, as before |
 | `.ImageRegistry` | `` or `ghcr.io/darkshiftio` | the registry of Infrared's own images (`INFRARED_IMAGE_REGISTRY`); empty keeps the chart's |
 | `.Images` | `{"api": {"Tag": "v0.1.0", "Digest": "sha256:…"}, …}` | each component's pin (`INFRARED_IMAGES`), keyed `operator`, `api`, `ui`, `mcp`, `runner`, `agent`, which the chart hands on only when the install sets `agent.image` (the agent's own image; unset, every container runs the runner's), and `code-index`, which the chart hands on only with `codeIndex.enabled` (see "The code index"); empty keeps the chart's. Read an entry with `index .Images "api"` (a missing key is the zero pin; `.Images.api` would fail the render), and test its `.Tag` or `.Digest`: `with` on an entry always runs |
@@ -132,8 +133,9 @@ and `-tunnel-publish` (with `-tunnel-mode beside`); `-tunnel-hostnames` as a
 JSON array (with `-tunnel-id`); `-sign-in-private` (with
 `-edge gateway`, `-platform-domain` and `-infrared-host`);
 `-edge-proof-secret` (with `-edge gateway` and `-infrared-host`, never with
-`-sign-in-private`); `-private-edge` (with `-edge gateway`, never with
-`-tunnel-id`); `-network-policies`; `-registry-pulls` and
+`-sign-in-private`); `-visitor-limit` as its Data in JSON (with
+`-edge gateway`, never with `-private-edge`); `-private-edge` (with
+`-edge gateway`, never with `-tunnel-id`); `-network-policies`; `-registry-pulls` and
 `-stores-security`; `-metrics-storage`; `-media-store`;
 `-stores-org-layout` and `-registry-paused`; `-store-paths` and
 `-stores-migration`; `-tenant-stores`; `-valkey`; and `-alerts-slack`.
@@ -147,7 +149,7 @@ waits for them); with it `true`, those files render as they did. Only `.Edge`, `
 `.Forge`, `.Registry`, `.SubstrateCapable`, on a gateway edge with a
 `.PlatformDomain` `.DomainTokenKey`, on a gateway edge `.TunnelID` and with it
 `.TunnelMode`, `.TunnelPublish` and `.TunnelHostnames`, on a gateway edge
-`.PrivateEdge`, and on a gateway edge with an
+`.PrivateEdge` and, without it, `.VisitorLimit`, and on a gateway edge with an
 `.InfraredHost` `.SignInPrivate` and `.EdgeProofSecret` turn anything on or off: a Traefik
 cluster that carries `spec.previews` by hand, on any cloud, renders the same
 files as one without (`make verify` checks it). A `.Backup` without the stores
@@ -392,6 +394,8 @@ pull secret, existing Secrets, build registry, and the install's settings in
 |---|---|---|---|
 | — | `registry-<cluster>` (root) | this repo, `registry/clusters/<cluster>/components` | `.DefaultBranch` |
 | 0 | `appprojects` | `components/appprojects` | — |
+| 1 | `api-priority` | `components/api-priority`: a PriorityLevelConfiguration and a FlowSchema (see "The controllers' lane at the Kubernetes API") | — |
+| 1 | `cluster-dns` (`.Cloud` `gcp` only; and `cluster-dns-<cluster>` on each of ZoneEdges' clusters) | `components/cluster-dns`: a PodDisruptionBudget (see "The cluster's own DNS") | — |
 | 10 | `cert-manager` | https://charts.jetstack.io `cert-manager` | v1.21.4 |
 | 10 | `external-secrets` | https://charts.external-secrets.io `external-secrets` | 2.15.0 |
 | 10 | `aws-load-balancer-controller` (eks only) | https://aws.github.io/eks-charts | 3.5.0 |
@@ -413,7 +417,7 @@ pull secret, existing Secrets, build registry, and the install's settings in
 | 21 | `substrate-podcert` (the same) | `components/substrate-podcert` | the same, upstream's images by digest |
 | 22 | `substrate` (the same) | `components/substrate` | the same, upstream's images by digest |
 | 23 | `substrate-actors` (the same) | `components/substrate-actors` | the same |
-| 25 | `kpack` | `components/kpack` (vendored `release-0.18.0.yaml`) | v0.18.0 |
+| 25 | `kpack` | `components/kpack` (vendored `release-0.18.0.yaml`) | v0.18.0, its webhook's memory limit 512Mi, not upstream's 200Mi |
 | 26 | `builds` (only with `.BuildRegistry`) | `components/builds` | Paketo buildpacks and stack, and the buildpacks lifecycle 0.21.32, by digest |
 | 30 | `victoria-metrics-k8s-stack` | https://victoriametrics.github.io/helm-charts/; VMSingle keeps its data on a 10Gi claim of the default class, but on k3s with the stores on an `emptyDir` of up to 10Gi, each `.MetricsStorage` instead when it is set (see "Metrics with the stores" and "The metrics store's size"; on Google Cloud with a gcs backup bucket, copied there every night, see "The metrics' nightly copy") | 0.95.0, with the operator v0.75.2 by tag (the chart takes no digest), VictoriaMetrics v1.158.0 and Alertmanager v0.35.1 by tag (the operator reads their versions from it), and Grafana 13.4.0, k8s-sidecar 2.18.0, node-exporter v1.13.1 and kube-rbac-proxy v0.23.1 by digest, each ahead of the chart's own |
 | 30 | `telemetry` (with `.Telemetry.URL`, and the metrics stack left out) | `components/telemetry`: one vmagent that remote-writes to that URL (see "The telemetry plane") | vmagent v1.158.0, by digest |
@@ -443,6 +447,38 @@ Infrared (see "Argo CD's sign-in through Infrared"), beside the network fence's
 when it is on; `components/argocd` stays as vendored, so the operator's
 bootstrap never depends on Infrared.
 
+### The controllers' lane at the Kubernetes API
+
+A controller that elects a leader renews a Lease every two seconds, and exits when it has not managed to for ten. The
+Kubernetes API sorts requests into lanes (API Priority and Fairness) and keeps one for leader election, `leader-election`,
+but only for `kube-system`'s accounts. Every other account's renewals wait in `workload-low` with everything else asked
+there, so on a busy API several controllers can lose their leases at once, restart, and add what they read at the start to
+the crowd.
+
+`components/api-priority` (wave 1) gives the platform's controllers a lane of their own, `controllers-leader-election`, of
+the same size as Kubernetes' own: a PriorityLevelConfiguration, then the FlowSchema that sends their Lease requests, and
+nothing else, to it. It cannot reuse `leader-election`: GKE refuses a FlowSchema that names that lane, and one whose lane does
+not exist yet, which is why the lane has the earlier wave. The rule names the platform's namespaces and never every service
+account, or a pod of an org or an agent could fill the lane too; a component that elects a leader in another namespace adds
+its own there. To see it at work, the API server's own count of what the rule has let through:
+
+```bash
+kubectl --context <cluster> get --raw /metrics |
+  grep 'apiserver_flowcontrol_dispatched_requests_total{.*controllers-leader-election'
+```
+
+### The cluster's own DNS
+
+GKE runs two `kube-dns` pods. It only prefers them on two machines and gives them no budget, so emptying machines for an
+upgrade can end both at once, and a new one takes up to 50 seconds to be ready. Until then nothing in the cluster finds a
+name, the edge's sign-in check among them. `components/cluster-dns` (wave 1) is that budget, `kube-system/kube-dns`: one of
+the two stays up. It renders where the nodes are Google Cloud's (`.Cloud` `gcp`), in the project `platform`, and on each of
+`.ZoneEdges`' clusters, in the project `zone-edges`, which gains the namespace `kube-system` on them for it.
+
+A pod under two budgets can never be evicted, which would hold every drain up. EKS's CoreDNS carries the same label and has a
+budget of its own, so the selector leaves it out, whatever cloud a workload cluster runs on. If GKE ever ships a budget for
+`kube-dns`, take this one away (`cluster-dns` among the disabled components does it on the management cluster at once).
+
 ### Layers and wave bands
 
 Infrared shows the management cluster's platform layer by layer, in the order
@@ -467,10 +503,10 @@ whose value is not a layer the API knows.
 |---|---|---|---|
 | 1 | Infrared (`infrared`) | `infrared` (40), sync only; `code-index` (41); `valkey` (41) | the chart's operator, api, ui and mcp Deployments |
 | 2 | Version control (`version-control`) | none | Gitea's Deployment, from the chart (`gitea.enabled`) |
-| 3 | GitOps (`gitops`) | `registry-<cluster>`, `appprojects` (0), `argocd` (100) | Argo CD's application controller and repo server |
+| 3 | GitOps (`gitops`) | `registry-<cluster>`, `appprojects` (0), `api-priority` (1), `argocd` (100) | Argo CD's application controller and repo server |
 | 4 | Secrets (`secrets`) | `external-secrets` (10), `platform-tokens` (11), `infisical` (15), `stores-credentials` (19) | |
 | 5 | Certificates (`certificates`) | `cert-manager` (10) | |
-| 6 | Edge and DNS (`edge`) | `aws-load-balancer-controller` (10), `envoy-gateway` (11), `origin-ca-issuer` (11), `external-dns` (12), `external-dns-domain` (12), `edge` (13) | |
+| 6 | Edge and DNS (`edge`) | `aws-load-balancer-controller` (10), `envoy-gateway` (11), `origin-ca-issuer` (11), `external-dns` (12), `external-dns-domain` (12), `edge` (13); the cluster's own: `cluster-dns` (1) | |
 | 7 | Databases (`databases`) | `cloudnative-pg` (16), `postgres` (17) | |
 | 8 | Object storage (`object-storage`) | `seaweedfs` (18) | |
 | 9 | Registry (`registry`) | `zot` (20) | |
@@ -563,7 +599,7 @@ it renders to a comment only otherwise.
 | `origin-ca-issuer` | Cloudflare's origin issuer and its CRDs. Left out behind a tunnel and with the private edge. |
 | `external-dns` | Cloudflare, every record proxied, TXT owner `.ClusterName` (prefix `_edns.`). It publishes only HTTPRoutes labelled `infrared.darkshift.io/dns=edge` on the Gateway `edge`, and changes or deletes only records it owns. No domain filter: Cloudflare would match it against zone names and hide the zone; the label, the listener hostnames and the token's zones bound what it writes. Its token: ExternalSecret `external-dns/cloudflare-api-token`. Left out behind a tunnel and with the private edge. |
 | `external-dns-domain` | Only with `.DomainTokenKey`. The same chart, version and values as `external-dns` on the platform domain's own token: release `external-dns-domain` in the namespace `external-dns`, its token from the ExternalSecret `external-dns/cloudflare-domain-api-token` (wave -1, after a PreSync wait for the store). See "The platform domain on a token of its own". Left out with `external-dns`, or by its own name. |
-| `edge` | Needs `.PlatformDomain` or `.InfraredHost`. GatewayClass and EnvoyProxy `edge`, Gateway `edge` (namespace `envoy-gateway-system`), OriginIssuer `cloudflare-origin` with its token (ExternalSecret `envoy-gateway-system/cloudflare-api-token`), Certificate `edge` (Secret `edge-tls`), BackendTrafficPolicy `edge` (no request timeout), HTTPRoute `https-redirect`, HTTPRoute `edge-name` (with `.PlatformDomain`) and HTTPRoute `.InfraredNamespace`/`infrared`. Envoy's Service is named `edge`. With `.DomainTokenKey` also the ExternalSecret `envoy-gateway-system/cloudflare-domain-api-token`, the OriginIssuer `cloudflare-origin-domain` and the Certificate `edge-domain` (Secret `edge-domain-tls`), and `edge` then holds `.InfraredHost` alone. In waves: the tokens' copies (-5), the issuers (-4), the certificates (-3), EnvoyProxy (-2), GatewayClass (-1), then the rest. Behind a tunnel, the objects and waves of "Behind a Cloudflare Tunnel" below; beside one, these and cloudflared ("Beside the nodes' own ports"); with the private edge, the tunnel's but cloudflared's ("The private edge"). With `.SignInPrivate`, no listener, route or certificate name for `.InfraredHost` ("Infrared's name kept off the edge"). With `.EdgeProofSecret`, also the HTTPRouteFilter `.InfraredNamespace`/`infrared-edge-proof` and the ClientTrafficPolicy `edge` (wave -1 each), and the route `infrared` has a first rule; see "The edge's proof". |
+| `edge` | Needs `.PlatformDomain` or `.InfraredHost`. GatewayClass and EnvoyProxy `edge`, Gateway `edge` (namespace `envoy-gateway-system`), OriginIssuer `cloudflare-origin` with its token (ExternalSecret `envoy-gateway-system/cloudflare-api-token`), Certificate `edge` (Secret `edge-tls`), BackendTrafficPolicy `edge` (no request timeout), HTTPRoute `https-redirect`, HTTPRoute `edge-name` (with `.PlatformDomain`) and HTTPRoute `.InfraredNamespace`/`infrared`. Envoy's Service is named `edge`. With `.DomainTokenKey` also the ExternalSecret `envoy-gateway-system/cloudflare-domain-api-token`, the OriginIssuer `cloudflare-origin-domain` and the Certificate `edge-domain` (Secret `edge-domain-tls`), and `edge` then holds `.InfraredHost` alone. In waves: the tokens' copies (-5), the issuers (-4), the certificates (-3), EnvoyProxy (-2), GatewayClass (-1), then the rest. Behind a tunnel, the objects and waves of "Behind a Cloudflare Tunnel" below; beside one, these and cloudflared ("Beside the nodes' own ports"); with the private edge, the tunnel's but cloudflared's ("The private edge"). With `.SignInPrivate`, no listener, route or certificate name for `.InfraredHost` ("Infrared's name kept off the edge"). On every gateway edge, the ClientTrafficPolicy `edge` (wave 0, the Gateway's); see "The headers only Infrared sets". With `.EdgeProofSecret`, also the HTTPRouteFilter `.InfraredNamespace`/`infrared-edge-proof` (wave -1), and the route `infrared` has a first rule; see "The edge's proof". With `.VisitorLimit`, the BackendTrafficPolicy `edge` also holds how often one visitor may ask, and Infrared's own name has a BackendTrafficPolicy of its own, `edge-infrared`; see "How often one visitor may ask". |
 
 All that read or make a token wait first, in a PreSync hook (see "Order on
 a fresh cluster"): `platform-tokens` for External Secrets' webhook,
@@ -832,6 +868,28 @@ which carries `installation.previews.signInPrivate: true`, still name it. Keep
 the name outside `*.<PlatformDomain>`, whose listener `https` would take a
 name one label under it.
 
+#### The headers only Infrared sets
+
+A visit carries two headers that only Infrared may set, so the edge drops a
+visitor's own copy of each before routing and any filter. The one
+ClientTrafficPolicy `envoy-gateway-system`/`edge` does it, for the Gateway as a
+whole, so on every listener, a ListenerSet's included; it is in the Gateway's
+wave, 0, never before it (Envoy Gateway writes no status on a policy whose
+Gateway is not there yet, and Argo CD would wait on it for ever on a fresh
+install), and the edge's PreSync wait asks for its CRD.
+
+| Header | Who sets it | Where it is dropped |
+|---|---|---|
+| `X-Infrared-Checked` | the sign-in check, on a visit it let in to a zone behind sign-in; the zone's route may answer that visit alone (the Infrared chart's `edge.checkedVisits`) | every gateway edge, a workload cluster's own (`.ZoneEdges`) too |
+| `X-Infrared-Edge-Proof` | the edge itself, on Infrared's API's paths ("The edge's proof") | the management cluster's edge, with `.EdgeProofSecret` |
+
+The policy holds these removals alone, its other settings at the listeners'
+defaults (Envoy Gateway v1.9.5 sets TLS 1.2 to 1.3 on a TLS listener a policy
+reaches, which is Envoy's own default). Envoy Gateway takes one policy for the
+Gateway as a whole, and one that names a listener takes that listener over: any
+later policy for the edge keeps every removal here. A policy it cannot
+translate makes every route on its listeners answer 500.
+
 #### The edge's proof
 
 Behind Cloudflare, infrared-api counts sign-in failures by the address in the
@@ -851,9 +909,9 @@ did without one.
 |---|---|
 | HTTPRouteFilter `.InfraredNamespace`/`infrared-edge-proof` | Envoy Gateway's credential injection: header `X-Infrared-Edge-Proof`, `overwrite: true`, the value from the Secret `.EdgeProofSecret`'s key `credential`, in the route's namespace. Wave -1, before the route that names it, and `PruneLast=true`, after the route that stops naming it: a rule that names a missing filter answers 500 |
 | HTTPRoute `.InfraredNamespace`/`infrared`, first rule | `PathPrefix /api`, `Exact /.well-known/oauth-authorization-server/api/v1/oidc` and `Exact /.well-known/openid-configuration/api/v1/oidc`, the paths the UI's nginx sends to the API and no others, through the filter, to the Service `infrared:80`. `/mcp`, `/.well-known/oauth-protected-resource/` and the extensions' `/ext/` stay on the second rule, `/` as before, and never see the proof. No filter on the first rule may remove the header: a route's own header removal runs after the injection |
-| ClientTrafficPolicy `envoy-gateway-system`/`edge` | targets the Gateway `edge`, every listener: `headers.earlyRequestHeaders.remove: [X-Infrared-Edge-Proof]`, which runs before routing and any filter, so a client's own copy never reaches anything. Wave -1. It holds this removal alone, its other settings at the listeners' defaults (Envoy Gateway v1.9.2 sets TLS 1.2 to 1.3 on a TLS listener a policy reaches, which is Envoy's own default) |
+| ClientTrafficPolicy `envoy-gateway-system`/`edge` | every gateway edge's own ("The headers only Infrared sets"), with `X-Infrared-Edge-Proof` in its `headers.earlyRequestHeaders.remove` too, which runs before routing and any filter, so a client's own copy never reaches anything |
 
-The edge's PreSync wait asks for the CRDs of both kinds too. The template
+The edge's PreSync wait asks for the filter's CRD too. The template
 renders no Secret and nothing in the `infrared` Application: the operator
 makes the Secret in `.InfraredNamespace` before it renders these files (on
 every pass of the platform's gitops repo, so a deleted one is back within its
@@ -877,10 +935,6 @@ What to know before turning it on, or off:
   the proof while the value is on: the API, once armed, would count every
   visitor by the UI pod's address, and ten failed sign-ins by anyone would
   refuse sign-in to everyone for 15 minutes.
-- **Other ClientTrafficPolicies.** Envoy Gateway takes one for the Gateway as
-  a whole, and one that names a listener takes that listener over: any later
-  policy for the edge keeps this removal. A policy it cannot translate makes
-  every route on its listeners answer 500, so `edge` holds the removal alone.
 - **Who reaches Envoy.** On a hosted plane behind its tunnel and the fence,
   only cloudflared, the operator and vmagent do; Infrared's name is the
   listener `infrared-https`, which only `.InfraredNamespace` may attach to,
@@ -891,6 +945,45 @@ What to know before turning it on, or off:
 the policy and the Secret read-only, and on request the probes that prove it
 through the edge; and, on a throwaway kind cluster with Envoy Gateway v1.9.2, the
 behaviour itself with an echo server standing in for Infrared.
+
+#### How often one visitor may ask
+
+With `.VisitorLimit` (the operator's `INFRARED_EDGE_VISITOR_LIMIT`, which the
+Infrared chart sets from `edge.visitorLimit`, on a gateway edge that is not
+private) the edge holds one visitor to so many requests a minute: on the
+management cluster's edge, and on the edge of each of `.ZoneEdges`. A visitor
+is one value of the header `Header`, which the proxy in front of the edge must
+set on every request it sends, as Cloudflare sets `CF-Connecting-IP`. A request
+without the header is not counted, so whatever reaches the edge another way,
+from inside the cluster or over a VPN, is not.
+
+| Object | What |
+|---|---|
+| BackendTrafficPolicy `envoy-gateway-system`/`edge` | beside the request timeout it holds anyway, Envoy Gateway's local rate limit: `Zones` requests a minute for each value of `Header`, on each route of the Gateway, a zone's ListenerSet's included, in each Envoy |
+| BackendTrafficPolicy `envoy-gateway-system`/`edge-infrared` | the same with `Infrared` requests a minute, on the listener `infrared-https` alone, where the edge serves Infrared's own name. A policy that names a listener takes it over from the Gateway's, so this one carries the request timeout too |
+| EnvoyProxy `edge` | `filterOrder`: Envoy counts before the sign-in check of a zone behind sign-in, which Envoy Gateway runs first by default, so a request past the limit never reaches Infrared's API |
+| `components/zone-edge`'s BackendTrafficPolicy `edge` and EnvoyProxy `edge` | the same on a workload cluster's own edge, with `Zones` |
+
+What to know before turning it on:
+
+- **The figure is a bucket.** A visitor may spend the whole figure at once, and
+  gets it back evenly over the minute. Each Envoy counts in its own memory, so
+  a visitor whose requests spread over three of them may make up to three times
+  the figure, and an Envoy that restarts begins again.
+- **Everything counts**: pages, their files and API calls. Set the figures from
+  the busiest minute a visitor really has, one browser that opens a heavy page
+  or one office behind one address.
+- **Count first.** With `Count` nobody is refused, and Envoy's metric
+  `envoy_http_local_rate_limit_shadow_mode` counts what would have been.
+  Without it, `envoy_http_local_rate_limit_enforced` counts what was.
+- **The addresses never counted.** `Spare` is one regular expression for the
+  whole of the header's value. The operator writes it from the addresses and
+  ranges the install lists.
+- **What a refused visitor reads.** 429 with `Retry-After: 60` and "Too many
+  requests. Try again in a minute." An app's own 429 goes through as the app
+  wrote it: only Envoy's own answer is put in words.
+- **A route's own policy wins.** A BackendTrafficPolicy on a route, with no
+  `mergeType`, takes the Gateway's place there, limit and timeout alike.
 
 ### The stores
 
@@ -931,7 +1024,12 @@ Every file is written to two volume servers (replication `001`), so with
 SeaweedFS stopped on any one node every object still reads. Every 17 minutes the
 masters' leader copies under-replicated volumes back to two servers
 (`volume.fix.replication`), e.g. onto a node that replaced a lost one; there is
-no erasure coding, which needs more servers than three nodes give. The filers
+no erasure coding, which needs more servers than three nodes give. Then it moves
+volumes from the fullest server to the emptiest (`volume.balance`), ten a run at
+the most and 50 MB a second, until they are as full as each other to within a
+volume: a lost node's copies land on the servers that stayed, and a server with
+less than 10% of its disk free takes no new file, so a push fails while the
+others have room. The filers
 keep every entry in the platform's Postgres (database `seaweedfs`), so they are
 stateless. No SeaweedFS object claims a volume, so none is a Linode volume.
 
@@ -1597,7 +1695,20 @@ The Infrared chart writes them into the install's Secret
 
 With the code index on, the chart always writes all five keys; without an App
 the App's three are empty, which the code index reads as no credential (public
-repositories only). Both mounts are optional, and so is the ConfigMap's: the
+repositories only).
+
+Beside the App, an install may give the code index a token of its own, and the
+mirrors to read repositories from with it: the Secret
+`code-index-git-credentials` in `code-index`, which the template never makes or
+copies, so an install makes it with its own gitops, from wherever it keeps
+secrets. Its keys `git-host`, `git-username`, `git-password` and `git-mirrors`
+are mounted with the App's at `/etc/code-index/credentials`, and nothing else
+of it, so it can never stand in for the App: an install whose repositories have
+pull mirrors in its own Gitea reads them there, and each keeps its own URL
+everywhere the code index shows one (infrared-codeindex's README, Mirrors).
+Without the Secret the mount holds the App alone, as before.
+
+Every mount is optional, and so is the ConfigMap's: the
 pod starts without them and says at `/readyz` what it lacks. A change to the
 install's Secret arrives
 within the hour (`refreshInterval`), and the code index reads its record again
@@ -1916,11 +2027,15 @@ VMAlertmanager mounts every Secret it is given (the pod waits for it); grouped
 by `alertname` and `severity`, `group_wait` 30s, `group_interval` 5m,
 `repeat_interval` 4h. The API opens an Incident on the platform org's own
 Product (the chart's `observability.platformProduct`), or an install-wide one
-where the install holds none. Each org's alerts keep their own route first: the
-VMAlertmanagerConfig `infrared-incidents` the operator writes in the org's
-namespace, which the VictoriaMetrics operator merges in as a sub-route with a
-matcher on that namespace, so an alert that matches it never reaches the root's
-receiver. Before this the chart's default sent everything unrouted to a
+where the install holds none. Each org's alerts, its Products', keep their own
+route: the VMAlertmanagerConfig `infrared-incidents` the operator writes in the
+org's namespace, which the VictoriaMetrics operator merges in after the routes
+here with a matcher on that namespace, so an alert that matches it never reaches
+the root's receiver. The API opens an Incident there for an alert with
+`infrared_product` alone, so an alert about an org's own namespace
+(`ir-org-<org>`) and no Product, such as one of Infrared's own Jobs for the org,
+has a route to `infrared-platform` before it; until workspace TODO 1494 it was
+dropped unseen. Before this the chart's default sent everything unrouted to a
 blackhole.
 
 The rules are the VMRule `monitoring/infrared-platform`, each on this install's
@@ -1936,11 +2051,13 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredOperatorReconcileErrors` | the operator's `controller_runtime_reconcile_total{result="error"}` has grown in every 20 minutes of an hour, by controller: one object that keeps failing, which is tried again every 16 minutes and 40 seconds at the longest, is enough (workspace TODO 1348) | warning |
 | `InfraredMetricsStoreDown` | `up` of this install's VMSingle's own scrape (the job `vmsingle-victoria-metrics-k8s-stack`, alone: another VMSingle beside it, such as the home's telemetry store, alerts on its own) is 0 or absent for 3 minutes | critical |
 | `InfraredConformanceRunStuck` | a conformance run still going (Pending, Running or Deleting) is more than 30 minutes past its suite's time limit, counted from its start: the operator's `infrared_conformance_run_overdue_seconds` over 1800, by `suite` and `template`, at once | warning |
-| `InfraredTemplateConformanceStale` | no conformance run of a template its suite names has passed in 36 hours: `time()` less the operator's `infrared_conformance_last_passed_timestamp_seconds` over 36 hours, by `suite` and `template`, at once, for every suite but `installs` | warning |
+| `InfraredTemplateConformanceStale` | no conformance run of a template its suite names has passed in 36 hours: `time()` less the operator's `infrared_conformance_last_passed_timestamp_seconds` over 36 hours, by `suite` and `template`, at once, for every suite but `installs`, and for none that is suspended (the operator's `infrared_conformance_suspended`) | warning |
 | `InfraredInstallConformanceFailed` | the last run of the suite `installs` (install conformance, infrared-docs-internal ADR 0100: an install backed up, its cluster lost, restored onto another) failed: the operator's `infrared_conformance_last_result` is 0, by `suite` and `template`, at once, until a run passes | warning |
 | `InfraredInstallConformanceStale` | no run of the suite `installs` has passed in 60 hours, since it runs every other day: as `InfraredTemplateConformanceStale`, over 60 hours | warning |
 | `InfraredGrypeCopyStale` | the newest copy of Grype's vulnerability database in the install's registry is more than 36 hours old: `time()` less the operator's `infrared_security_evidence_grype_db_built_timestamp_seconds`, in hours, over 36, by `repository`, at once | warning |
 | `InfraredGrypeCopyMissing` | the copy is on (the operator's `infrared_security_evidence_grype_copy_enabled` is 1) but the operator has read no copy since it started (no `infrared_security_evidence_grype_db_built_timestamp_seconds`), for 30 minutes | warning |
+| `InfraredStoresDiskLow` | a SeaweedFS volume server's disk has less than 15% free for 10 minutes (the kubelet's `kubelet_volume_stats_available_bytes` over `kubelet_volume_stats_capacity_bytes`, by `persistentvolumeclaim`): at 10% it takes no new file. On Google Cloud alone, where the data is a claim | warning |
+| `InfraredStoresDisksUneven` | the emptiest of them has had over 25 points more of its disk free than the fullest for 12 hours: the masters' `volume.balance` does not get through | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -1952,6 +2069,11 @@ stuck. Each Incident's title is the alert's `summary`, and its `description`
 names the suite. Each carries `infrared_investigate: "false"`: its Incident goes
 to a person, and Infrared starts no investigation of it (the owner's answer to
 ADR 0100's question 8, as for failed template runs).
+
+The two on the object store's disks (workspace TODO 1055) carry it too: what to
+do is known, and the `description` says it. They read the kubelet's series of
+the claims `stores/data-seaweedfs-volume-*`, so an install whose stores keep
+their data in a folder of each node's disk, or that has no stores, has neither.
 
 The copy of Grype's database's alerts (workspace TODO 1117) watch what
 evidence Jobs and rescans import: a copy at most 36 hours old (the operator's
@@ -1977,9 +2099,36 @@ Of the chart's own rules, `TooHighChurnRate24h` is off, and four wait longer
 than upstream before firing (`defaultRules.rules.<alert>.spec.for`, which the
 chart's sync job puts over upstream's): `NodeSystemSaturation` and
 `TooManyRemoteWriteErrors` 30 minutes, `TooManyLogs` 45 and `ServiceDown` 15.
+The chart's `KubeContainerWaiting` is off too, and the VMRule
+`infrared-kubernetes` fires it by the same name for a pod that has not ended: a
+pod whose init container failed keeps its other containers in
+`PodInitializing` for as long as it is kept, as a CronJob keeps its failed Jobs.
 `KubeContainerWaiting` and `KubePodNotReady` on a pod in an org's builds
 namespace (`builds-<org>`) go to the receiver `none`: a failed build's pod
 stays in `Init:Error`, and the Build reports the failure to the org.
+
+The chart's `KubeJobFailed` is off as well, and `infrared-kubernetes` fires it:
+a Job no CronJob and no Cluster owns alerts while it stands failed, and one of
+theirs only while it is its owner's newest.
+One failure is one alert (workspace TODO 1418): the label `jobs` is the Job's
+name less the time a CronJob ends it with, and for the Jobs the operator makes
+for each commit or image (`summary-video-*`, `go-cache-*`,
+`security-evidence-*`, `security-rescan-*`) their kind alone. A run's step is
+left out, since its run says that it failed. A failed Job is deleted in time,
+which ends its alert though nothing is fixed, so an alert that comes back is
+the same failure; within 6 hours it reopens the same Incident.
+
+`infrared-kubernetes` adds one alert the chart has no like of:
+`KubeContainerOOMKilled` (warning; workspace TODO 1487), for a container
+restarted three times or more in a day whose last end was `OOMKilled`. The
+chart's `KubePodCrashLooping` wants 15 minutes of a crash loop, and its back-off
+is five at most, so a container that runs for a while between two kills never
+alerted. It counts a pod's restarts now less the fewest of the last day, since
+`increase()` takes a move of kube-state-metrics to another node for restarts.
+There is one alert for each container name of a namespace, so a workload's pods
+share an Incident and the next pod of a rollout opens no other. Its description
+names the pods last killed this way, each with its memory limit. It ends by
+itself when the pod is replaced, or when a day holds fewer than three.
 
 ### Slack
 
