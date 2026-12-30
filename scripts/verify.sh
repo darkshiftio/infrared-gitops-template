@@ -924,6 +924,16 @@ for v in "${variants[@]}"; do
     else
       bad "$variant: cert-manager's scrape is missing or wrong: $(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager") | .spec | tojson')"
     fi
+    # Argo CD's application controller, which InfraredApplicationsNotAtRest
+    # reads (workspace TODO 1525): one series, with the Application's own
+    # labels, and without its repository's address or its last operation.
+    if [ "$(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "argocd") | .spec | [.namespaceSelector.matchNames[0], .selector.matchLabels["app.kubernetes.io/name"], .endpoints[0].port, (.endpoints[0].honorLabels | tostring), (.endpoints[0].metricRelabelConfigs[] | .action + " " + .regex)] | join(" ")')" \
+        = "argocd argocd-metrics metrics true keep argocd_app_info labeldrop repo|dest_server|hydrator_status|operation|phase" ] \
+      && [ "$(yq 'select(.kind == "Service" and .metadata.name == "argocd-metrics") | .metadata.labels["app.kubernetes.io/name"] + " " + .spec.ports[0].name' "$out/components/argocd/install.yaml")" = "argocd-metrics metrics" ]; then
+      ok "$variant: the metrics stack reads whether each Argo CD Application is in sync and healthy, and nothing else of Argo CD"
+    else
+      bad "$variant: Argo CD's scrape is missing or wrong: $(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "argocd") | .spec | tojson')"
+    fi
     # Every series the stack scrapes carries cluster and platform, both the
     # install's name, as a Mac's stack writes them (localred finding T4); a
     # platform the API sets itself (infrared_telemetry_writes_total) is kept,
@@ -966,7 +976,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
     want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning InfraredModelKeyRefused:critical"
-    want_rules="$want_rules InfraredDailyAuditFailed:warning"
+    want_rules="$want_rules InfraredDailyAuditFailed:warning InfraredApplicationsNotAtRest:warning"
     [ -n "$tele_url" ] && want_rules="$want_rules InfraredTelemetryWritesFailing:warning"
     if [ "$(jq -r '[.spec.groups[0].rules[] | .alert + ":" + .labels.severity] | join(" ")' <<<"$vmrule_json")" = "$want_rules" ] \
       && jq -e '[.spec.groups[0].rules[] | select(.labels.infrared_platform != "true" or has("labels") and (.labels | has("infrared_product")))] | length == 0' <<<"$vmrule_json" >/dev/null \
@@ -1096,6 +1106,25 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       ok "$variant: a step of the night's audits that failed alerts on platform $want_platform, one alert for an org until 25 hours later, not for a refused model key nor for an org that signed itself up"
     else
       bad "$variant: the failed audits' alert is wrong: $audit_rule"
+    fi
+    # Applications Argo CD has not brought to rest for an hour (workspace TODO
+    # 1525; README "An install's own alerts"): the hour is each Application's
+    # own, less five minutes, and all of them are one alert. Not an org's, whose
+    # release says so, and not the sync of one a person took off automatic sync.
+    app_mine="argocd_app_info{job=\"argocd-metrics\", platform=\"$want_platform\", project!~\"products|org-.+\""
+    want_apps="count(count_over_time((max by (name) (
+  $app_mine, autosync_enabled=\"true\", sync_status!=\"Synced\"}
+  or $app_mine, health_status!~\"Healthy|Suspended\"}
+))[1h:1m]) >= 55)"
+    apps_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredApplicationsNotAtRest")' <<<"$vmrule_json")"
+    if [ "$(jq -r '.expr' <<<"$apps_rule")" = "$want_apps" ] \
+      && jq -e --arg p "$want_platform" '(has("for") | not) and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true"}
+          and (.annotations | keys) == ["description", "summary"]
+          and (.annotations.summary | startswith("{{ `{{ $value }}` }} of this install"))
+          and (.annotations.description | (split("platform=\\\"" + $p + "\\\"") | length) == 3 and contains("limitk(10, ") and contains("{{ . | label \"name\" }}"))' <<<"$apps_rule" >/dev/null; then
+      ok "$variant: Applications Argo CD has not brought to rest for an hour are one alert on platform $want_platform, an org's Products and what a person holds out of sync left out"
+    else
+      bad "$variant: the alert on Applications that are not at rest is wrong: $apps_rule"
     fi
     installs_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .data[\"infrared-installs.json\"]")"
     if [ "$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .metadata.namespace + \" \" + .metadata.labels.grafana_dashboard")" = "monitoring 1" ] \
@@ -5474,10 +5503,11 @@ fi
 # the stack differs in the remote write (its URL shown on vmagent's own
 # series), the platform name (vmagent's label and the platform rules'
 # selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 50 lines that go
+# writes-failing rule alone. Text first, comments aside: the 53 lines that go
 # are the label, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the five lines of InfraredModelKeyRefused's, the
-# four of InfraredDailyAuditFailed's (three and one), the seven lines of the
+# four of InfraredDailyAuditFailed's (three and one), the three of
+# InfraredApplicationsNotAtRest's (two and one), the seven lines of the
 # copy of Grype's database's since and cost that query the store, the
 # certificates' description, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
@@ -5490,7 +5520,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 50 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 53 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
