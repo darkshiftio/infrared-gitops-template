@@ -282,7 +282,9 @@
 #     root route to the API's platform receiver with the operator's token
 #     mounted, which the org routes merge into, an alert about an org's own
 #     namespace and no Product kept on it, and a builds namespace's
-#     waiting or unready pods routed to none; the VMRule infrared-platform
+#     waiting or unready pods routed to none; every rule group, the chart's and
+#     the template's, on this install's own series alone (params.extra_filters),
+#     and no VMRule outside the stack; the VMRule infrared-platform
 #     (the API, the operator, the store, the conformance runs, and with a URL
 #     the writes), every rule with severity and infrared_platform and none
 #     with infrared_product, the conformance runs' two (a run 30 minutes past
@@ -970,6 +972,21 @@ for v in "${variants[@]}"; do
     else
       bad "$variant: the Alertmanager's root route or its receiver is wrong: $(sel "$vm_app" "$vo.alertmanager | tojson")"
     fi
+    # Every rule reads this install's own series, whatever its store holds of
+    # other installs (README "An install's own alerts"): vmalert sends a group's
+    # params with each query, and the store holds every selector to
+    # extra_filters. The chart's sync job gives its groups defaultRules.group's
+    # spec, less what a group's own spec sets; each VMRule of the template's says
+    # it on each group, and there is none outside the stack.
+    want_own="{platform=~\"$want_platform|.*/.*|\"}"
+    own_json="$(sel "$vm_app" "$vo | {\"chart\": .defaultRules.group.spec, \"set\": [.defaultRules.groups // {} | .[] | select(.spec | has(\"params\"))], \"own\": [.extraObjects[] | select(.kind == \"VMRule\") | .metadata.name as \$r | .spec.groups[] | {\"rule\": \$r, \"group\": .name, \"params\": .params}]} | tojson")"
+    if jq -e --arg f "$want_own" '.chart == {params: {extra_filters: [$f]}} and .set == [] and ([.own[].rule] | contains(["infrared-platform", "infrared-kubernetes"]))
+          and all(.own[]; .params == {extra_filters: [$f]})' <<<"$own_json" >/dev/null \
+      && [ "$(grep -rl 'kind: VMRule$' "$out")" = "$vm_app" ]; then
+      ok "$variant: every alert and recording rule reads the series of platform $want_platform, of none and of an operating system and architecture, and no other install's: the chart's groups and $(jq -r '[.own[].group] | join(", ")' <<<"$own_json")"
+    else
+      bad "$variant: a rule group reads more than this install's own series ($want_own): $own_json $(grep -rl 'kind: VMRule$' "$out" | tr '\n' ' ')"
+    fi
     vmrule_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"VMRule\" and .metadata.name == \"infrared-platform\") | tojson")"
     want_rules="InfraredAPIDown:critical InfraredOperatorDown:critical InfraredOperatorReconcileErrors:warning InfraredMetricsStoreDown:critical"
     want_rules="$want_rules InfraredConformanceRunStuck:warning InfraredTemplateConformanceStale:warning"
@@ -977,6 +994,13 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
     want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning InfraredModelKeyRefused:critical"
     want_rules="$want_rules InfraredDailyAuditFailed:warning InfraredApplicationsNotAtRest:warning InfraredActorLeftBehind:warning"
+    own_registry=""
+    if [ -n "$data_file" ]; then
+      own_registry="$(jq -r 'if .Stores then .Registry // "" else "" end' "$data_file")"
+    elif grep -qw -- -stores <<<"${extra:-}"; then
+      own_registry="$(sed -n -E 's/(^|.* )-registry ([^ ]+).*/\2/p' <<<"$extra")"
+    fi
+    [ -n "$own_registry" ] && want_rules="$want_rules InfraredImageNotPulled:warning"
     [ -n "$tele_url" ] && want_rules="$want_rules InfraredTelemetryWritesFailing:warning"
     if [ "$(jq -r '[.spec.groups[0].rules[] | .alert + ":" + .labels.severity] | join(" ")' <<<"$vmrule_json")" = "$want_rules" ] \
       && jq -e '[.spec.groups[0].rules[] | select(.labels.infrared_platform != "true" or has("labels") and (.labels | has("infrared_product")))] | length == 0' <<<"$vmrule_json" >/dev/null \
@@ -1022,7 +1046,7 @@ for v in "${variants[@]}"; do
           and (.annotations.summary | contains("{{ `{{ $labels.template }}` }}"))
           and (.annotations.description | contains("{{ `{{ $labels.suite }}` }}")))' <<<"$conformance_rules" >/dev/null \
       && [ "$(jq -c 'map(.keep_firing_for)' <<<"$conformance_rules")" = '[null,"15m","15m","15m"]' ] \
-      && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 9' <<<"$vmrule_json" >/dev/null \
+      && [ "$(jq '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length' <<<"$vmrule_json")" = "$([ -n "$own_registry" ] && echo 10 || echo 9)" ] \
       && [ -n "$stuck_after" ] && [ $((12 + 90 * 60 + stuck_after)) -le $((121 * 60)) ]; then
       ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs, and for installs a failed last run and no pass in 60 hours, never of a suspended suite; the last three hold 15 minutes without the series; each not investigated; a series no run has written alerts nothing"
     else
@@ -1137,6 +1161,28 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       ok "$variant: an actor of Agent Substrate's that no run is at work in for an hour is an alert on platform $want_platform"
     else
       bad "$variant: the alert on an actor left behind is wrong: $actor_rule"
+    fi
+    # A container that waits for an image from the install's own registry
+    # (README "An install's own alerts"), where the template runs one: ten of the last
+    # twelve minutes, each container's own and either reason, on whichever
+    # cluster, so with no job; and the description lists the ones it counts.
+    if [ -n "$own_registry" ]; then
+      want_pulled="count(count_over_time((
+  max by (cluster, namespace, pod, container) (kube_pod_container_status_waiting_reason{platform=\"$want_platform\", reason=~\"ImagePullBackOff|ErrImagePull\"} == 1)
+  and on (cluster, namespace, pod, container)
+    kube_pod_container_info{platform=\"$want_platform\", image_spec=~\"${own_registry//./[.]}/.+\"}
+)[12m:1m]) >= 10)"
+      pulled_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredImageNotPulled")' <<<"$vmrule_json")"
+      if [ "$(jq -r '.expr' <<<"$pulled_rule")" = "$want_pulled" ] \
+        && jq -e 'def flat: gsub("\\s+"; " ") | gsub("\\( "; "(") | gsub(" \\)"; ")");
+            (.expr | flat | ltrimstr("count(") | rtrimstr(")")) as $counted
+            | (has("for") | not) and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true", infrared_investigate: "false", infrared_slack: "true"}
+            and (.annotations | keys) == ["description", "resolved", "summary"] and (.annotations.summary | startswith("{{ `{{ $value }}` }} container(s) "))
+            and (.annotations.description | gsub("\\\\\""; "\"") | flat | contains("limitk(10, " + $counted + ")"))' <<<"$pulled_rule" >/dev/null; then
+        ok "$variant: a container that has waited ten minutes for an image from the install's own registry, $own_registry, is an alert on platform $want_platform, all of them one"
+      else
+        bad "$variant: the alert on an image that is not pulled is wrong: $pulled_rule"
+      fi
     fi
     installs_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .data[\"infrared-installs.json\"]")"
     if [ "$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .metadata.namespace + \" \" + .metadata.labels.grafana_dashboard")" = "monitoring 1" ] \
@@ -5511,32 +5557,38 @@ if [ "$dashboard_uids" = "infrared-edge-zones infrared-fleet infrared-installs" 
 else
   bad "dashboards: could not read every dashboard's queries from the metrics stack's renders (uids: $dashboard_uids)"
 fi
-# With a telemetry URL and without one, the same Data otherwise (ADR 0069 T8):
-# the stack differs in the remote write (its URL shown on vmagent's own
-# series), the platform name (vmagent's label and the platform rules'
-# selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 55 lines that go
-# are the label, the thirteen rules' expressions (the two stale conformance
+# With a telemetry URL and without one, the same Data otherwise (ADR 0069 T8),
+# with a registry so that its alert is among the rules: the stack differs in the
+# remote write (its URL shown on vmagent's own series), the platform name
+# (vmagent's label and the platform rules' selectors, their groups' filter and
+# the store queries of their Slack text) and the writes-failing rule alone.
+# Text first, comments aside: the 61 lines that go
+# are the label, the filter of the chart's groups, of infrared-platform and of
+# infrared-kubernetes, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the five lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
 # InfraredApplicationsNotAtRest's (two and one), the two of
-# InfraredActorLeftBehind's, the seven lines of the
+# InfraredActorLeftBehind's, the three of InfraredImageNotPulled's (two and
+# one), the seven lines of the
 # copy of Grype's database's since and cost that query the store, the
 # certificates' description, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
 # expression, one of its description), the four each of its
 # KubeContainerOOMKilled and TooManyScrapeErrors (three and one), and the
 # three of its AlertmanagerFailedToSendAlerts (two and one); then the values
-# as JSON with those taken out or put back, equal.
-"$work/render" -out "$work/plane-on" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/telemetry-metrics.json" >/dev/null
-"$work/render" -out "$work/plane-off" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/stores.json" >/dev/null
+# as JSON with those taken out or put back, equal; and with the platform's own
+# name, no rule or query of the stack selects the cluster's.
+"$work/render" -out "$work/plane-on" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/telemetry-metrics.json" -registry "$zot_registry" >/dev/null
+"$work/render" -out "$work/plane-off" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/stores.json" -registry "$zot_registry" >/dev/null
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 55 ] \
-  && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 61 ] \
+  && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
-        | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
+        | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));
+          del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
+          | .defaultRules.group.spec |= own | .extraObjects |= map(if .kind == "VMRule" then .spec.groups |= map(own) else . end)
           | .extraObjects |= map(if .kind == "VMRule" and .metadata.name == "infrared-platform"
               then .spec.groups[0].rules |= (map(select(.alert != "InfraredTelemetryWritesFailing")) | map(.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
                 | map(if .annotations then .annotations |= map_values(gsub("platform=\\\\\"demo-mac\\\\\""; "platform=\\\"demo-pn\\\"")) else . end))
@@ -5544,8 +5596,9 @@ if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] 
               then .spec.groups[0].rules |= map((.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
                 | .annotations |= map_values(gsub("platform=\\\\\"demo-mac\\\\\""; "platform=\\\"demo-pn\\\"")))
               else . end)')" = "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-off/$plane_app" | jq -c -S .)" ] \
+  && ! grep -qE 'platform=~?\\?"demo-pn' "$work/plane-on/$plane_app" \
   && [ "$(sel "$work/plane-off/$plane_app" '.spec.source.helm.valuesObject.vmagent | has("additionalRemoteWrites")')" = false ]; then
-  ok "plane-off: without a telemetry URL the stack is the one with it, but for the remote write, the platform name and the writes-failing rule"
+  ok "plane-off: without a telemetry URL the stack is the one with it, but for the remote write, the platform name and the writes-failing rule; with one, no rule takes the cluster's name for the platform's"
 else
   bad "plane-off: the stack without a telemetry URL differs from the one with it beyond the remote write, the platform name and the writes-failing rule: $(d3_diff "$work/plane-off" "$work/plane-on"); $(head -6 <<<"$plane_gone")"
 fi

@@ -2038,6 +2038,17 @@ has a route to `infrared-platform` before it; until workspace TODO 1494 it was
 dropped unseen. Before this the chart's default sent everything unrouted to a
 blackhole.
 
+Every rule reads this install's own series alone, the chart's and the
+template's, whatever other installs' series its store holds. vmalert sends a
+rule group's `params` with each of its queries, and VMSingle holds every series a
+query reads to `extra_filters`: this install's platform, none (most recorded
+series), or one with a slash (the kubelet's `kubernetes_build_info` names an
+operating system and architecture there). The chart's groups get it from
+`defaultRules.group.spec.params`; a VMRule of the template's sets it on each of its
+groups, and `scripts/verify.sh` fails without it. A rule that has to read another
+install's series, such as one of the telemetry plane's own, belongs in a VMRule of
+that install's, without the filter.
+
 The rules are the VMRule `monitoring/infrared-platform`, each on this install's
 own platform label (on the plane VMSingle holds every install's series), with
 `severity` and `infrared_platform: "true"` and never `infrared_product`; the
@@ -2063,6 +2074,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredDailyAuditFailed` | a step of the AgentWorkflow `daily-audit` failed in the last 25 hours, by `org`, at once: the operator's `infrared_step_attempts_total` with the outcome `failed` or `dead_lettered`. Not of an org that signed itself up, and not where Anthropic refused an audit's model call, which is the alert above | warning |
 | `InfraredApplicationsNotAtRest` | one or more of the install's own Argo CD Applications have not been in sync and healthy for 55 of the last 60 minutes, all of them in one alert: `argocd_app_info` (the scrape `argocd`) with a `sync_status` other than `Synced`, or a `health_status` other than `Healthy` or `Suspended`. Not an org's Products (the projects `products` and `org-<org>`), and not the sync of one a person took off automatic sync | warning |
 | `InfraredActorLeftBehind` | for an hour, more agent steps have held an actor of Agent Substrate's than runs are at work: the operator's `infrared_actor_pool_steps` above its `infrared_runs{phase="Running"}`; its value is how many steps | warning |
+| `InfraredImageNotPulled` | with `.Stores` and `.Registry` only, where the template runs the registry: one or more containers have waited ten of the last twelve minutes for an image from the install's own registry, on its cluster or on a workload cluster, all of them in one alert: `kube_pod_container_status_waiting_reason` with `ImagePullBackOff` or `ErrImagePull`, of a container whose `image_spec` (`kube_pod_container_info`) begins with the registry's address; its value is how many containers | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -2149,6 +2161,22 @@ may come only when the install rests. Without an elastic pool of workers
 (the chart's `runner.actors.maxWorkers`) the operator counts no steps, and it
 never fires.
 
+`InfraredImageNotPulled` is for an image the install holds and a pod does not
+get. The registry inside the cluster is the install's, and so is the credential
+that reads it, so a container that waits for an image from there mostly waits for
+the install, whoever's app it is. An app that names an image nobody pushed waits
+too, and its `description` says how to tell them apart: so it carries
+`infrared_investigate: "false"` and `infrared_slack: "true"`, a person reads it, and
+no investigation starts. A few minutes are normal, while the registry
+starts or a credential arrives; ten are not. The ten are counted for each
+container by itself, out of the last twelve since a read may fail, so several
+that wait a little one after the other fire nothing. The kubelet gives its two
+reasons in turns, which is one wait. All that waited ten minutes are one alert:
+the `summary` counts them and the `description` names ten, each with its cluster,
+since a workload cluster's pods are seen wherever Infrared reads that cluster's
+metrics. An image from another registry is left out, a matter for whoever chose
+it, and so is an init container, whose waiting has a series of its own.
+
 The chart's own `ServiceDown` and `TargetDown` fire beside these for the
 stack's components, and take the same route.
 
@@ -2213,7 +2241,8 @@ the API's platform receiver as before. Two routes follow the receiver `none`'s:
 the first to the receiver `slack`, with `continue` and a `repeat_interval` of
 24h, the second to `infrared-platform` again, since a route that matches takes
 the alert from the root's receiver even with `continue`. The alerts on the copy
-of Grype's database and on a refused model key carry the label.
+of Grype's database, on a refused model key and on an image that is not pulled
+carry the label.
 
 The receiver `slack` reads the webhook's URL from
 `/etc/vm/secrets/infrared-alerts-slack/url` at each message (`api_url_file`),

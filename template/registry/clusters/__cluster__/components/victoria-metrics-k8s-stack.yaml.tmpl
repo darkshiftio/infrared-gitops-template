@@ -1,5 +1,6 @@
 [[- $on := true ]][[ range .Disabled ]][[ if eq . "victoria-metrics-k8s-stack" ]][[ $on = false ]][[ end ]][[ end ]]
 [[- $platform := default .ClusterName .Telemetry.Platform ]]
+[[- $ownSeries := printf `{platform=~"%s|.*/.*|"}` $platform ]]
 [[- $certManager := true ]][[ range .Disabled ]][[ if eq . "cert-manager" ]][[ $certManager = false ]][[ end ]][[ end ]]
 [[- if $on -]]
 apiVersion: argoproj.io/v1alpha1
@@ -957,6 +958,20 @@ spec:
                       regex: (etcd_request_duration_seconds_bucket|apiserver_watch_events_dispatch_duration_seconds_bucket|apiserver_request_body_size_bytes_bucket|apiserver_storage_list_duration_seconds_bucket|apiserver_watch_list_duration_seconds_bucket|apiserver_watch_cache_read_wait_seconds_bucket|apiserver_watch_cache_initialization_duration_seconds_bucket|apiserver_response_sizes_bucket|apiserver_watch_events_sizes_bucket|apiserver_admission_controller_admission_duration_seconds_bucket)
 [[- end ]]
         defaultRules:
+          # An alert is about this install, and its store may hold the series
+          # of other installs too, which send their telemetry here. vmalert
+          # sends a group's params with each of its queries, and VMSingle holds
+          # every series a query reads to extra_filters, so the chart's rules,
+          # which name no platform, read this install's own. Own is this
+          # install's platform; or none, which most recorded series have; or
+          # one with a slash, the operating system and architecture on the
+          # kubelet's kubernetes_build_info (linux/amd64), which the chart's
+          # KubeVersionMismatch reads. No install's platform has a slash. The
+          # groups below carry the same filter.
+          group:
+            spec:
+              params:
+                extra_filters: ['[[ $ownSeries ]]']
           rules:
             # New series over 24h above three times the active ones. A
             # management cluster's builds and agent steps start thousands of
@@ -1654,7 +1669,8 @@ spec:
           # Grype's database more than 36 hours old or, while it is on, none, a
           # model key Anthropic refuses, an audit of the night that failed,
           # Applications Argo CD has not brought to rest for an hour, an actor
-          # of Agent Substrate's no run is at work in, a
+          # of Agent Substrate's no run is at work in,[[ if and .Stores .Registry ]] a container that waited ten
+          # minutes for an image from the install's own registry,[[ end ]] a
           # SeaweedFS server short of disk or much fuller than another[[ if $certManager ]], a
           # certificate a day past its renewal[[ end ]][[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
           # VMSingle's own) refused for 15 minutes[[ end ]]. The operator writes the
@@ -1677,6 +1693,8 @@ spec:
             spec:
               groups:
                 - name: infrared-platform
+                  params:
+                    extra_filters: ['[[ $ownSeries ]]']
                   rules:
                     - alert: InfraredAPIDown
                       expr: max(up{job="infrared-api", platform="[[ $platform ]]"}) == 0 or absent(up{job="infrared-api", platform="[[ $platform ]]"})
@@ -2017,6 +2035,43 @@ spec:
                           agent may go on spending. It is a Secret in its org's namespace with the label
                           infrared.darkshift.io/actor-attempt and without the annotation infrared.darkshift.io/ended. The
                           operator's log (actor-sweep) says what the sweep could not do.
+[[- if and .Stores .Registry ]]
+                    # A container that waits for an image from the install's own
+                    # registry (README "An install's own alerts"). The install
+                    # holds the image and the credential that reads it, so the
+                    # wait is the install's, whoever's app it is. A workload
+                    # cluster's pods come by a job of their own, so no job is
+                    # named. The kubelet gives its two reasons in turns, which max
+                    # by settles. The ten minutes are each container's own, with
+                    # two more for reads that fail: several that wait a little one
+                    # after the other, as in a restore, are no alert. All that did
+                    # wait ten are one. An image from another registry is a matter
+                    # for whoever chose it. A wrong image name in an app brings
+                    # it about as well, and the description says what to do, so a
+                    # person reads it and no investigation starts.
+                    - alert: InfraredImageNotPulled
+                      expr: |-
+                        count(count_over_time((
+                          max by (cluster, namespace, pod, container) (kube_pod_container_status_waiting_reason{platform="[[ $platform ]]", reason=~"ImagePullBackOff|ErrImagePull"} == 1)
+                          and on (cluster, namespace, pod, container)
+                            kube_pod_container_info{platform="[[ $platform ]]", image_spec=~"[[ replace "." "[.]" .Registry ]]/.+"}
+                        )[12m:1m]) >= 10)
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                        infrared_investigate: "false"
+                        infrared_slack: "true"
+                      annotations:
+                        summary: "{{ `{{ $value }}` }} container(s) have waited ten minutes for an image from this install's own registry."
+                        description: >-
+                          Ten at most:{{ `{{ range query "sort_by_label(limitk(10, count_over_time((max by (cluster, namespace, pod, container) (kube_pod_container_status_waiting_reason{platform=\"[[ $platform ]]\", reason=~\"ImagePullBackOff|ErrImagePull\"} == 1) and on (cluster, namespace, pod, container) kube_pod_container_info{platform=\"[[ $platform ]]\", image_spec=~\"[[ replace "." "[.]" .Registry ]]/.+\"})[12m:1m]) >= 10), \"cluster\", \"namespace\", \"pod\")" }} {{ . | label "cluster" }}/{{ . | label "namespace" }}/{{ . | label "pod" }} ({{ . | label "container" }}){{ end }}` }}.
+                          The pod's events say what the registry answered. No credential: the install's fault. A pod takes its
+                          namespace's when it is made, so one made before the credential never gets it, and its owner makes
+                          another once it is deleted. No such image: the app names one that was never pushed, or the install
+                          lost it: look for it in the registry. No answer: look at the registry, and at the way to it from that
+                          cluster's nodes.
+                        resolved: "No container waits any more for an image from this install's own registry."
+[[- end ]]
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown
                       expr: max(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})
@@ -2093,6 +2148,8 @@ spec:
             spec:
               groups:
                 - name: infrared-kubernetes
+                  params:
+                    extra_filters: ['[[ $ownSeries ]]']
                   rules:
                     - alert: KubeJobFailed
                       expr: |-
@@ -6000,6 +6057,8 @@ spec:
             spec:
               groups:
                 - name: metrics-backup
+                  params:
+                    extra_filters: ['[[ $ownSeries ]]']
                   rules:
                     - alert: MetricsBackupStale
                       expr: time() - max(kube_cronjob_status_last_successful_time{namespace="monitoring", cronjob="metrics-backup"}) > 24 * 3600
