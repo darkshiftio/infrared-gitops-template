@@ -137,8 +137,8 @@ stringData:
 ---
 # zone-edges: each workload cluster's own edge (ZoneEdges, infrared-docs-internal
 # ADR 0104 D2), Envoy Gateway and components/zone-edge, on those clusters alone
-# and in envoy-gateway-system alone, apart from platform, which deploys to this
-# cluster only. Envoy Gateway's charts bring its CRDs, the Gateway API's, a
+# and in the namespaces named here alone, apart from platform, which deploys to
+# this cluster only. Envoy Gateway's charts bring its CRDs, the Gateway API's, a
 # GatewayClass and its cluster roles and webhooks.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
