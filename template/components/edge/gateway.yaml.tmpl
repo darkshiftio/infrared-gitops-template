@@ -131,6 +131,14 @@ spec:
   logging:
     level:
       default: warn
+[[- if .VisitorLimit.Header ]]
+  # The visitor's limit (the BackendTrafficPolicy edge below) counts before the
+  # sign-in check. Envoy Gateway runs the check first by default, so a flood at a
+  # zone behind sign-in would reach Infrared's API with every request.
+  filterOrder:
+    - name: envoy.filters.http.local_ratelimit
+      before: envoy.filters.http.ext_authz
+[[- end ]]
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
@@ -296,7 +304,127 @@ spec:
   timeout:
     http:
       requestTimeout: 0s
+[[- if .VisitorLimit.Header ]]
+  # One visitor's requests a minute to one route, in each Envoy: past it Envoy
+  # answers 429 until the minute has let some back in. A visitor is the address in
+  # [[ .VisitorLimit.Header ]]; a request without that header is not counted.
+  rateLimit:
+    local:
+      rules:
+        - clientSelectors:
+            - headers:
+                - name: [[ .VisitorLimit.Header ]]
+                  type: Distinct
+                  invert: false
+[[- if .VisitorLimit.Spare ]]
+                # The addresses that are never counted.
+                - name: [[ .VisitorLimit.Header ]]
+                  type: RegularExpression
+                  value: [[ quote .VisitorLimit.Spare ]]
+                  invert: true
+[[- end ]]
+          limit:
+            requests: [[ .VisitorLimit.Zones ]]
+            unit: Minute
+          # true counts and refuses nobody.
+          shadowMode: [[ .VisitorLimit.Count ]]
+          xRateLimitHeaders: "Off"
+  # Envoy's own 429 in words a person can read. An app's own 429 stays as the app
+  # wrote it: the match asks for Envoy's body, 18 bytes of plain text.
+  responseOverride:
+    - match:
+        statusCodes:
+          - type: Value
+            value: 429
+        responseHeaders:
+          - name: content-type
+            value:
+              type: Exact
+              value: text/plain
+          - name: content-length
+            value:
+              type: Exact
+              value: "18"
+      response:
+        contentType: text/plain; charset=utf-8
+        header:
+          set:
+            - name: Retry-After
+              value: "60"
+        body:
+          type: Inline
+          inline: Too many requests. Try again in a minute.
+[[- end ]]
 ---
+[[- if and $infrared .VisitorLimit.Header ]]
+# Infrared's own name has a limit of its own. A policy that names a listener
+# takes that listener over from the Gateway's policy above, so it carries the
+# request timeout too.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: edge-infrared
+  namespace: envoy-gateway-system
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+      sectionName: infrared-https
+  timeout:
+    http:
+      requestTimeout: 0s
+  # One visitor's requests a minute to one route, in each Envoy: past it Envoy
+  # answers 429 until the minute has let some back in. A visitor is the address in
+  # [[ .VisitorLimit.Header ]]; a request without that header is not counted.
+  rateLimit:
+    local:
+      rules:
+        - clientSelectors:
+            - headers:
+                - name: [[ .VisitorLimit.Header ]]
+                  type: Distinct
+                  invert: false
+[[- if .VisitorLimit.Spare ]]
+                # The addresses that are never counted.
+                - name: [[ .VisitorLimit.Header ]]
+                  type: RegularExpression
+                  value: [[ quote .VisitorLimit.Spare ]]
+                  invert: true
+[[- end ]]
+          limit:
+            requests: [[ .VisitorLimit.Infrared ]]
+            unit: Minute
+          # true counts and refuses nobody.
+          shadowMode: [[ .VisitorLimit.Count ]]
+          xRateLimitHeaders: "Off"
+  # Envoy's own 429 in words a person can read. An app's own 429 stays as the app
+  # wrote it: the match asks for Envoy's body, 18 bytes of plain text.
+  responseOverride:
+    - match:
+        statusCodes:
+          - type: Value
+            value: 429
+        responseHeaders:
+          - name: content-type
+            value:
+              type: Exact
+              value: text/plain
+          - name: content-length
+            value:
+              type: Exact
+              value: "18"
+      response:
+        contentType: text/plain; charset=utf-8
+        header:
+          set:
+            - name: Retry-After
+              value: "60"
+        body:
+          type: Inline
+          inline: Too many requests. Try again in a minute.
+---
+[[- end ]]
 # The headers only Infrared may set on a visit: before routing, on every
 # listener, a ListenerSet's included, Envoy drops the copy a client sent.
 # X-Infrared-Checked is what the sign-in check puts on a visit it let in to a

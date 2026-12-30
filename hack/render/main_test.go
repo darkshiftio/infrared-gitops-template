@@ -1331,6 +1331,130 @@ func TestEdgeProof(t *testing.T) {
 	}
 }
 
+// How often one visitor may ask: VisitorLimit loads from the operator's Data by
+// its Go name, absent is none, and it is refused unless both figures and the
+// header's name are there, on a gateway edge visitors reach from outside.
+// Rendered, the edge's policy holds the limit, Infrared's own name has one of
+// its own, a zone edge has the zones', and each Envoy counts before the
+// sign-in check.
+func TestVisitorLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.json")
+	load := func(body string) VisitorLimit {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var d Data
+		if err := mergeDataFile(&d, path); err != nil {
+			t.Fatal(err)
+		}
+		return d.VisitorLimit
+	}
+	limit := VisitorLimit{Header: "CF-Connecting-IP", Infrared: 600, Zones: 1200, Spare: "192[.]0[.]2[.][0-9]+"}
+	if got := load(`{"clusterName": "c1", "VisitorLimit": {"Header": "CF-Connecting-IP", "Infrared": 600, "Zones": 1200, "Spare": "192[.]0[.]2[.][0-9]+"}}`); got != limit {
+		t.Errorf("loaded %+v, want %+v", got, limit)
+	}
+	if got := load(`{"clusterName": "c1"}`); got != (VisitorLimit{}) {
+		t.Errorf("an operator's data without it loaded %+v, want none", got)
+	}
+
+	base := Data{ClusterName: "c1", ClusterFlavor: "k3s", GitopsRepoURL: "https://github.com/acme/gitops",
+		DefaultBranch: "main", InfraredChartRepo: "ghcr.io/darkshiftio/charts", InfraredChartVersion: "0.1.0",
+		InfraredNamespace: "infrared", TemplateVersion: "v0.1.0", Edge: "gateway", PlatformDomain: "darkshift.cloud",
+		InfraredHost: "infrared.darkshift.io", TunnelID: "6ff42ae2-765d-4adf-8112-31c55c1551ef",
+		ZoneEdges: []ZoneEdge{{Cluster: "zone-a", TunnelID: "0a1b2c3d-1111-4222-8333-444455556666"}}, VisitorLimit: limit}
+	for _, c := range []struct {
+		name          string
+		change        func(*Data)
+		wantValidated bool
+	}{
+		{"none", func(d *Data) { d.VisitorLimit = VisitorLimit{} }, true},
+		{"on a gateway edge", func(*Data) {}, true},
+		{"counted alone, with no address spared", func(d *Data) { d.VisitorLimit.Count, d.VisitorLimit.Spare = true, "" }, true},
+		{"no header", func(d *Data) { d.VisitorLimit.Header = "" }, false},
+		{"a header with a space", func(d *Data) { d.VisitorLimit.Header = "CF Connecting" }, false},
+		{"no figure for Infrared", func(d *Data) { d.VisitorLimit.Infrared = 0 }, false},
+		{"no figure for the zones", func(d *Data) { d.VisitorLimit.Zones = 0 }, false},
+		{"an expression that does not compile", func(d *Data) { d.VisitorLimit.Spare = "192[.]0[" }, false},
+		{"an expression past 1024 characters", func(d *Data) { d.VisitorLimit.Spare = strings.Repeat("a", 1025) }, false},
+		{"an expression of two lines", func(d *Data) { d.VisitorLimit.Spare = "a\nb" }, false},
+		{"on Traefik", func(d *Data) { d.Edge, d.TunnelID, d.ZoneEdges = "traefik", "", nil }, false},
+		{"on the private edge", func(d *Data) { d.TunnelID, d.PrivateEdge, d.ZoneEdges = "", true, nil }, false},
+	} {
+		d := base
+		c.change(&d)
+		if err := validate(d); (err == nil) != c.wantValidated {
+			t.Errorf("%s: validate = %v, want validated %t", c.name, err, c.wantValidated)
+		}
+	}
+
+	const edge, zoneEdge, first = "components/edge/gateway.yaml", "components/zone-edge/gateway.yaml",
+		"  filterOrder:\n    - name: envoy.filters.http.local_ratelimit\n      before: envoy.filters.http.ext_authz\n"
+	render := func(d Data) (string, string) {
+		t.Helper()
+		out := filepath.Join(t.TempDir(), "out")
+		if _, err := Render(filepath.Join("..", "..", "template"), out, d); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range []string{edge, zoneEdge} {
+			b, err := os.ReadFile(filepath.Join(out, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, string(b))
+		}
+		return got[0], got[1]
+	}
+	// policy is the BackendTrafficPolicy name of file, "" where there is none.
+	policy := func(file, name string) string {
+		for doc := range strings.SplitSeq(file, "\n---\n") {
+			if strings.Contains(doc, "\nkind: BackendTrafficPolicy\n") && strings.Contains(doc, "\n  name: "+name+"\n") {
+				return doc
+			}
+		}
+		return ""
+	}
+	onEdge, onZone := render(base)
+	for what, c := range map[string]struct {
+		policy string
+		wants  []string
+	}{
+		"the edge":            {policy(onEdge, "edge"), []string{"requests: 1200\n", "requestTimeout: 0s\n"}},
+		"Infrared's own name": {policy(onEdge, "edge-infrared"), []string{"requests: 600\n", "requestTimeout: 0s\n", "sectionName: infrared-https\n"}},
+		"a zone edge":         {policy(onZone, "edge"), []string{"requests: 1200\n"}},
+	} {
+		for _, want := range append(c.wants, "- name: CF-Connecting-IP\n                  type: Distinct\n",
+			"value: \"192[.]0[.]2[.][0-9]+\"\n                  invert: true\n", "shadowMode: false\n", "unit: Minute\n") {
+			if !strings.Contains(c.policy, want) {
+				t.Errorf("%s: its policy lacks %q:\n%s", what, want, c.policy)
+			}
+		}
+	}
+	for what, file := range map[string]string{edge: onEdge, zoneEdge: onZone} {
+		if !strings.Contains(file, first) {
+			t.Errorf("%s: Envoy does not count before the sign-in check", what)
+		}
+	}
+	counted := base
+	counted.VisitorLimit.Count, counted.VisitorLimit.Spare, counted.SignInPrivate = true, "", true
+	countedEdge, _ := render(counted)
+	if p := policy(countedEdge, "edge"); !strings.Contains(p, "shadowMode: true\n") || strings.Contains(p, "RegularExpression") {
+		t.Errorf("counted alone, with no address spared:\n%s", p)
+	}
+	if p := policy(countedEdge, "edge-infrared"); p != "" {
+		t.Errorf("Infrared's own name is kept off the edge and has a limit there:\n%s", p)
+	}
+	off := base
+	off.VisitorLimit = VisitorLimit{}
+	offEdge, offZone := render(off)
+	for what, file := range map[string]string{edge: offEdge, zoneEdge: offZone} {
+		if strings.Contains(file, "rateLimit") || strings.Contains(file, "filterOrder") {
+			t.Errorf("%s: a limit renders without VisitorLimit", what)
+		}
+	}
+}
+
 // The caps (workspace TODO 473): each loads from the operator's Data by its Go
 // name, absent is off, as an operator from before them leaves them out, and
 // each is refused unless it is one line of JSON the chart's block takes.
