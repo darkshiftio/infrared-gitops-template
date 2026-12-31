@@ -1989,6 +1989,28 @@ spec:
                           What those audits found, or would have, reached nobody. A daily-audit run goes on past a step
                           that fails: the run's message names the step, and the step says why. The alert ends 25 hours
                           after the last failure, once a night has passed without one.
+                    # A workflow that its own circuit breaker stopped (workspace
+                    # TODO 1559; README "An install's own alerts"). It starts no run
+                    # until a person changes it, and until this only its own page
+                    # and the runs that did not start said so. One alert for an org,
+                    # however many are stopped. Ten minutes carry it over a restart
+                    # of the operator, which drops its series. An org that signed
+                    # itself up sees its own runs.
+                    - alert: InfraredWorkflowStopped
+                      expr: |-
+                        count by (org) (max by (org, workflow) (last_over_time(infrared_workflow_tripped{job="infrared-operator", platform="[[ $platform ]]"}[10m])))
+                        and on (org) last_over_time(infrared_org_info{job="infrared-operator", platform="[[ $platform ]]", kind!="tenant"}[15m])
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "{{ `{{ $value }}` }} workflow(s) of the org {{ `{{ $labels.org }}` }} stopped themselves, and start no run until a person changes them."
+                        description: >-
+                          Stopped:{{ `{{ range query (printf "sort_by_label(max by (workflow, reason) (last_over_time(infrared_workflow_tripped{job=\"infrared-operator\", platform=\"[[ $platform ]]\", org=\"%s\"}[10m])), \"workflow\")" $labels.org) }} {{ . | label "workflow" }} ({{ . | label "reason" }}){{ end }}` }}.
+                          TooManyRuns: it started as many runs for one Product in a day as its own limit allows
+                          (spec.limits.maxRunsPerDay). ConsecutiveFailures: its last runs all failed. Find out why first. A
+                          change to its spec sets it going again: a higher limit, or the workflow switched off and on. The runs
+                          it did not start meanwhile are not made up for.
                     # An Application that Argo CD cannot bring to rest (workspace
                     # TODO 1525; README "An install's own alerts"). What it holds
                     # goes on running as it was, so until this nobody was told that

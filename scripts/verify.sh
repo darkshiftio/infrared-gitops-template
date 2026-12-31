@@ -993,7 +993,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
     want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning InfraredModelKeyRefused:critical"
-    want_rules="$want_rules InfraredDailyAuditFailed:warning InfraredApplicationsNotAtRest:warning InfraredActorLeftBehind:warning"
+    want_rules="$want_rules InfraredDailyAuditFailed:warning InfraredWorkflowStopped:warning InfraredApplicationsNotAtRest:warning InfraredActorLeftBehind:warning"
     want_rules="$want_rules InfraredGiteaCorrectionsRepeating:warning InfraredRunsHeld:warning"
     own_registry=""
     if [ -n "$data_file" ]; then
@@ -1134,6 +1134,23 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       ok "$variant: a step of the night's audits that failed alerts on platform $want_platform, one alert for an org until 25 hours later, not for a refused model key nor for an org that signed itself up"
     else
       bad "$variant: the failed audits' alert is wrong: $audit_rule"
+    fi
+    # A workflow that its circuit breaker stopped (workspace TODO 1559; README
+    # "An install's own alerts"): one alert for an org, at once, on the operator's
+    # gauge, ten minutes long so that a restart of the operator ends none. A pod's
+    # own labels go first, so that a new operator's series is not counted beside
+    # the old one's. Not an org that signed itself up.
+    want_stopped="count by (org) (max by (org, workflow) (last_over_time(infrared_workflow_tripped{job=\"infrared-operator\", platform=\"$want_platform\"}[10m])))
+and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platform=\"$want_platform\", kind!=\"tenant\"}[15m])"
+    stopped_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredWorkflowStopped")' <<<"$vmrule_json")"
+    if [ "$(jq -r '.expr' <<<"$stopped_rule")" = "$want_stopped" ] \
+      && jq -e --arg p "$want_platform" '(has("for") | not) and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true"}
+          and (.annotations | keys) == ["description", "summary"]
+          and (.annotations.summary | contains("of the org {{ `{{ $labels.org }}` }} stopped themselves"))
+          and (.annotations.description | contains("platform=\\\"" + $p + "\\\"") and contains("{{ . | label \"workflow\" }} ({{ . | label \"reason\" }})"))' <<<"$stopped_rule" >/dev/null; then
+      ok "$variant: a workflow that its circuit breaker stopped alerts on platform $want_platform, one alert for an org until its spec changes, not of an org that signed itself up"
+    else
+      bad "$variant: the stopped workflows' alert is wrong: $stopped_rule"
     fi
     # Applications Argo CD has not brought to rest for an hour (workspace TODO
     # 1525; README "An install's own alerts"): the hour is each Application's
@@ -5649,11 +5666,12 @@ fi
 # remote write (its URL shown on vmagent's own series), the platform name
 # (vmagent's label and the platform rules' selectors, their groups' filter and
 # the store queries of their Slack text) and the writes-failing rule alone.
-# Text first, comments aside: the 66 lines that go
+# Text first, comments aside: the 69 lines that go
 # are the label, the filter of the chart's groups, of infrared-platform and of
 # infrared-kubernetes, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the five lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
+# InfraredWorkflowStopped's (two and one), the three of
 # InfraredApplicationsNotAtRest's (two and one), the two of
 # InfraredActorLeftBehind's, the two of InfraredGiteaCorrectionsRepeating's (one
 # and one), the three of InfraredRunsHeld's, the three of
@@ -5671,7 +5689,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 66 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 69 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));
@@ -5959,10 +5977,11 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         | jq -r '[.maxLabelsPerTimeseries, .["storage.maxHourlySeries"], .["storage.maxDailySeries"], ((.["vmalert.proxyURL"] | length) > 0 | tostring)] | join(" ")')" = "40 2000000 5000000 true" ] \
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
-    # Ten summaries name a label (a reconcile's controller, the four
+    # Eleven summaries name a label (a reconcile's controller, the four
     # conformance alerts' template, the writes' URL, the object store's disk
-    # that is low, a late certificate's issuer, the org whose audits failed,
-    # the kind of Gitea setting set back again and again) and six descriptions
+    # that is low, a late certificate's issuer, the org whose audits failed and
+    # the one whose workflows stopped themselves, the kind of Gitea setting set
+    # back again and again) and six descriptions
     # (the reconcile's controller, the four conformance alerts' suite, the copy
     # of Grype's database's repository), each as vmalert reads it, the escape
     # gone. Only the copy's
@@ -5973,7 +5992,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "10 6 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "11 6 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \
