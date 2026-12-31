@@ -2075,6 +2075,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredCertificateNotRenewed` | a certificate is more than a day past the day cert-manager should have renewed it (`certmanager_certificate_renewal_timestamp_seconds`, the scrape `cert-manager`), by `issuer_name`, at once. Not where cert-manager is among the disabled components | warning |
 | `InfraredModelKeyRefused` | Anthropic refused a model call of one of the install's own orgs, or of one that reaches Claude through the install's federation, and no agent step of that org has succeeded since: the operator's `infrared_model_calls_total` with the error `invalid_request_error` (a key out of credit, or over a spend limit), `authentication_error`, `permission_error` or `billing_error`, against `infrared_step_attempts_total{outcome="succeeded"}`; its value is how many orgs | critical |
 | `InfraredDailyAuditFailed` | a step of the AgentWorkflow `daily-audit` failed in the last 25 hours, by `org`, at once: the operator's `infrared_step_attempts_total` with the outcome `failed` or `dead_lettered`. Not of an org that signed itself up, and not where Anthropic refused an audit's model call, which is the alert above | warning |
+| `InfraredWorkflowStopped` | one or more AgentWorkflows of an org stopped themselves, by `org`, at once: the operator's `infrared_workflow_tripped`, which is 1 while a workflow's circuit breaker holds it, for too many runs in a day or too many failures in a row. Not of an org that signed itself up; its value is how many workflows | warning |
 | `InfraredApplicationsNotAtRest` | one or more of the install's own Argo CD Applications have not been in sync and healthy for 55 of the last 60 minutes, all of them in one alert: `argocd_app_info` (the scrape `argocd`) with a `sync_status` other than `Synced`, or a `health_status` other than `Healthy` or `Suspended`. Not an org's Products (the projects `products` and `org-<org>`), and not the sync of one a person took off automatic sync | warning |
 | `InfraredActorLeftBehind` | for an hour, more agent steps have held an actor of Agent Substrate's than runs are at work: the operator's `infrared_actor_pool_steps` above its `infrared_runs{phase="Running"}`; its value is how many steps | warning |
 | `InfraredGiteaCorrectionsRepeating` | the operator has set the same kind of setting of an org's Gitea steps user or team back more than 3 times in 3 hours, for 15 minutes: its `infrared_gitea_corrections_total`, by `object` (`steps_user`, `steps_team`, `team_member`, `team_repository`), one alert for each however many orgs; its value is how many orgs | warning |
@@ -2142,6 +2143,16 @@ the three, `sre-daily-audit`, is what follows every other alert until its cause
 is gone. It is one alert for an org, however many Products' audits failed. The 25
 hours reach the next night's audits, so the same failure two nights running is
 still one alert, and one that ends means a night without a failure.
+
+`InfraredWorkflowStopped` (workspace TODO 1559) is for a workflow that starts
+nothing any more. An AgentWorkflow stops itself when it has started as many runs
+for one Product in a day as `spec.limits.maxRunsPerDay` allows, or when
+`spec.limits.maxConsecutiveFailures` runs failed in a row, and stays stopped until
+its spec changes. Its condition `Tripped`, an Event and the runs that did not start
+said so, and nobody was told. It is one alert for an org, however many of its
+workflows are stopped; the `description` names each, and why. It ends within ten
+minutes of the change that sets the last of them going. The series comes with the
+operator that has the gauge, so with an older one the alert never fires.
 
 `InfraredApplicationsNotAtRest` (workspace TODO 1525) is for what Argo CD cannot
 bring to rest: a manifest it cannot render, a field another writer keeps, a pod
