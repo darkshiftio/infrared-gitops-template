@@ -2066,7 +2066,7 @@ spec:
                           the operator's log (giteastepsuser) what it read; compare what Gitea answers for the team with
                           what the operator writes. The alert ends once three hours hold three or fewer.
                     # Runs whose next agent step waits for a person (workspace
-                    # TODO 1559; README "An install's own alerts"): the org's
+                    # TODO 1561; README "An install's own alerts"): the org's
                     # monthly budget is spent or was never set, its plan is held,
                     # or the install has no valid license. Every agent of the org
                     # stands still then, its nightly looks among them, and each
@@ -2099,30 +2099,6 @@ spec:
                           ir org budget set; a spent one also begins anew at 00:00 UTC on the first of the month. The runs then
                           go on by themselves. A deployment needs no agent and is not held.
                         resolved: "Nothing holds those runs any more: their agent steps start again."
-                    # An AgentWorkflow whose circuit breaker is open (workspace TODO
-                    # 1559; README "An install's own alerts"). It starts no run,
-                    # whichever Product asked, until a person changes its spec, and
-                    # only its condition and the runs that failed at once said so.
-                    # One alert for each workflow, since each waits for its own
-                    # reset. The ten minutes and the org's kind are the alert's
-                    # above.
-                    - alert: InfraredWorkflowTripped
-                      expr: |-
-                        max by (org, workflow) (last_over_time(infrared_workflow_tripped{job="infrared-operator", platform="[[ $platform ]]"}[10m]))
-                          and on (org) last_over_time(infrared_org_info{job="infrared-operator", platform="[[ $platform ]]", kind!="tenant"}[15m])
-                      labels:
-                        severity: warning
-                        infrared_platform: "true"
-                        infrared_investigate: "false"
-                        infrared_slack: "true"
-                      annotations:
-                        summary: "The AgentWorkflow {{ `{{ $labels.workflow }}` }} of the org {{ `{{ $labels.org }}` }} starts no run any more: its circuit breaker is open."
-                        description: >-
-                          Too many of its runs failed one after the other (spec.limits.maxConsecutiveFailures), or too many
-                          started in a day for one Product (spec.limits.maxRunsPerDay), and it now starts none for any Product.
-                          Its condition Tripped says which of the two, and which run. It stays so until its spec changes: once
-                          the cause is settled, a person changes the limit, or turns the workflow off and on.
-                        resolved: "The circuit breaker is closed: the workflow starts runs again."
 [[- if and .Stores .Registry ]]
                     # A container that waits for an image from the install's own
                     # registry (README "An install's own alerts"). The install

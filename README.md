@@ -2079,7 +2079,6 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredActorLeftBehind` | for an hour, more agent steps have held an actor of Agent Substrate's than runs are at work: the operator's `infrared_actor_pool_steps` above its `infrared_runs{phase="Running"}`; its value is how many steps | warning |
 | `InfraredGiteaCorrectionsRepeating` | the operator has set the same kind of setting of an org's Gitea steps user or team back more than 3 times in 3 hours, for 15 minutes: its `infrared_gitea_corrections_total`, by `object` (`steps_user`, `steps_team`, `team_member`, `team_repository`), one alert for each however many orgs; its value is how many orgs | warning |
 | `InfraredRunsHeld` | for an hour, runs of one of the install's own orgs have waited for something a person settles before their next agent step: the operator's `infrared_runs_held`, by `org` and `reason` (`BudgetExhausted`, `BudgetUnset`, `BillingHeld`), or, for every org at once and by `reason` alone, `LicenseRequired`; its value is how many runs. Not of an org that signed itself up | warning |
-| `InfraredWorkflowTripped` | the circuit breaker of an AgentWorkflow of one of the install's own orgs is open, by `org` and `workflow`, at once: the operator's `infrared_workflow_tripped` | warning |
 | `InfraredImageNotPulled` | with `.Stores` and `.Registry` only, where the template runs the registry: one or more containers have waited ten of the last twelve minutes for an image from the install's own registry, on its cluster or on a workload cluster, all of them in one alert: `kube_pod_container_status_waiting_reason` with `ImagePullBackOff` or `ErrImagePull`, of a container whose `image_spec` (`kube_pod_container_info`) begins with the registry's address; its value is how many containers | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
@@ -2182,7 +2181,7 @@ Events `GiteaStepsTeamChanged` and `GiteaStepsUserChanged` on the GitProvider
 `gitea` in the org's namespace say what each pass set back. It ends once 3 hours
 hold 3 or fewer, an hour and a half after the loop stops.
 
-`InfraredRunsHeld` (workspace TODO 1559) is for agents that stand still while
+`InfraredRunsHeld` (workspace TODO 1561) is for agents that stand still while
 nothing is broken. Before each agent step the operator asks whether the org's
 monthly budget, its plan and the install's license let it start; while one does
 not, the run waits and its phase stays `Running`. Before this, an install's own
@@ -2193,15 +2192,8 @@ the license, which holds every org. A tenant's org is left out: its budget and
 its plan are its own admins' to settle, and its Slack hears of the budget from
 Infrared. A run that waits for a machine, a forge or another run is not counted,
 since that ends by itself. It ends within ten minutes of the last run going on.
-
-`InfraredWorkflowTripped` (workspace TODO 1559) is for an AgentWorkflow that the
-operator has stopped: more than `spec.limits.maxRunsPerDay` runs for one Product
-in a day, or `spec.limits.maxConsecutiveFailures` failures in a row, and it
-starts no run for any Product until its spec changes. Each is an alert of its
-own, because each waits for a person's reset, whatever tripped it.
-
-Both carry `infrared_investigate: "false"` and `infrared_slack: "true"`: no agent
-can look into what holds every agent, and the breaker's condition names its cause.
+It carries `infrared_investigate: "false"`, since no agent can look into what
+holds every agent, and `infrared_slack: "true"`.
 
 `InfraredImageNotPulled` is for an image the install holds and a pod does not
 get. The registry inside the cluster is the install's, and so is the credential

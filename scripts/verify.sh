@@ -994,7 +994,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
     want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning InfraredModelKeyRefused:critical"
     want_rules="$want_rules InfraredDailyAuditFailed:warning InfraredApplicationsNotAtRest:warning InfraredActorLeftBehind:warning"
-    want_rules="$want_rules InfraredGiteaCorrectionsRepeating:warning InfraredRunsHeld:warning InfraredWorkflowTripped:warning"
+    want_rules="$want_rules InfraredGiteaCorrectionsRepeating:warning InfraredRunsHeld:warning"
     own_registry=""
     if [ -n "$data_file" ]; then
       own_registry="$(jq -r 'if .Stores then .Registry // "" else "" end' "$data_file")"
@@ -1033,9 +1033,10 @@ for v in "${variants[@]}"; do
     # have the failed last run too, and neither rule on no pass: none of them
     # has a schedule (workspace TODO 1526). Each of the four carries
     # infrared_investigate "false": a person reads it, and no agent
-    # investigates (the owner's answer to ADR 0100's question 8). Nine rules
+    # investigates (the owner's answer to ADR 0100's question 8). Ten rules
     # carry it and no more: these, the copy of Grype's database's two, the
-    # object store's disks' two and the refused model key's.
+    # object store's disks' two, the refused model key's and the runs' that
+    # wait for a person.
     want_stuck="max by (suite, template) (infrared_conformance_run_overdue_seconds{job=\"infrared-operator\", platform=\"$want_platform\"}) > 1800"
     want_due=$'\n'"unless on (suite) infrared_conformance_suspended{job=\"infrared-operator\", platform=\"$want_platform\"} == 1"
     want_stale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite!~\"installs|install-.+\"}) > 36 * 3600$want_due"
@@ -1049,7 +1050,7 @@ for v in "${variants[@]}"; do
           and (.annotations.summary | contains("{{ `{{ $labels.template }}` }}"))
           and (.annotations.description | contains("{{ `{{ $labels.suite }}` }}")))' <<<"$conformance_rules" >/dev/null \
       && [ "$(jq -c 'map(.keep_firing_for)' <<<"$conformance_rules")" = '[null,"15m","15m","15m"]' ] \
-      && [ "$(jq '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length' <<<"$vmrule_json")" = "$([ -n "$own_registry" ] && echo 10 || echo 9)" ] \
+      && [ "$(jq '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length' <<<"$vmrule_json")" = "$([ -n "$own_registry" ] && echo 11 || echo 10)" ] \
       && [ -n "$stuck_after" ] && [ $((12 + 90 * 60 + stuck_after)) -le $((121 * 60)) ]; then
       ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs and install-*, a failed last run of either, and no pass of installs in 60 hours, never of a suspended suite; the last three hold 15 minutes without the series; each not investigated; a series no run has written alerts nothing"
     else
@@ -1179,29 +1180,24 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
     else
       bad "$variant: the alert on Gitea settings set back again and again is wrong: $gitea_rule"
     fi
-    # Agents that stand still while nothing is broken (workspace TODO 1559;
+    # Agents that stand still while nothing is broken (workspace TODO 1561;
     # README "An install's own alerts"): the runs that wait for a person, by org
-    # and reason, and one for a missing license, which holds every org; and an
-    # AgentWorkflow whose circuit breaker is open, each its own. On this
+    # and reason, and one for a missing license, which holds every org. On this
     # platform alone, across a restart of the operator, and without the orgs that
-    # signed themselves up. A person reads both, and no investigation starts.
+    # signed themselves up. A person reads it, and no investigation starts.
     held_of="last_over_time(infrared_runs_held{job=\"infrared-operator\", platform=\"$want_platform\", reason"
     own_orgs="and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platform=\"$want_platform\", kind!=\"tenant\"}[15m])"
     want_held="max by (org, reason) ($held_of!=\"LicenseRequired\"}[10m]))
   $own_orgs
 or sum by (reason) (max by (org, reason) ($held_of=\"LicenseRequired\"}[10m])))"
-    want_tripped="max by (org, workflow) (last_over_time(infrared_workflow_tripped{job=\"infrared-operator\", platform=\"$want_platform\"}[10m]))
-  $own_orgs"
     held_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredRunsHeld")' <<<"$vmrule_json")"
-    tripped_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredWorkflowTripped")' <<<"$vmrule_json")"
-    to_a_person='.labels == {severity: "warning", infrared_platform: "true", infrared_investigate: "false", infrared_slack: "true"} and (.annotations | keys) == ["description", "resolved", "summary"]'
-    if [ "$(jq -r '.expr' <<<"$held_rule")" = "$want_held" ] && [ "$(jq -r '.expr' <<<"$tripped_rule")" = "$want_tripped" ] \
-      && jq -e ".for == \"1h\" and (has(\"keep_firing_for\") | not) and $to_a_person" <<<"$held_rule" >/dev/null \
-      && jq -e '[.annotations.summary | scan("eq \\$labels\\.reason \"([A-Za-z]+)\"")[0]] == ["BudgetExhausted", "BudgetUnset", "BillingHeld"]' <<<"$held_rule" >/dev/null \
-      && jq -e "(has(\"for\") | not) and (has(\"keep_firing_for\") | not) and $to_a_person" <<<"$tripped_rule" >/dev/null; then
-      ok "$variant: runs that have waited an hour for a person, and an AgentWorkflow whose circuit breaker is open, are alerts on platform $want_platform, for the install's own orgs"
+    if [ "$(jq -r '.expr' <<<"$held_rule")" = "$want_held" ] \
+      && jq -e '.for == "1h" and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true", infrared_investigate: "false", infrared_slack: "true"}
+          and (.annotations | keys) == ["description", "resolved", "summary"]
+          and [.annotations.summary | scan("eq \\$labels\\.reason \"([A-Za-z]+)\"")[0]] == ["BudgetExhausted", "BudgetUnset", "BillingHeld"]' <<<"$held_rule" >/dev/null; then
+      ok "$variant: runs that have waited an hour for a person are an alert on platform $want_platform, one for each of the install's own orgs and reason, and one for the license"
     else
-      bad "$variant: the alert on runs that wait for a person, or on a tripped AgentWorkflow, is wrong: $held_rule $tripped_rule"
+      bad "$variant: the alert on runs that wait for a person is wrong: $held_rule"
     fi
     # A container that waits for an image from the install's own registry
     # (README "An install's own alerts"), where the template runs one: ten of the last
@@ -5653,16 +5649,15 @@ fi
 # remote write (its URL shown on vmagent's own series), the platform name
 # (vmagent's label and the platform rules' selectors, their groups' filter and
 # the store queries of their Slack text) and the writes-failing rule alone.
-# Text first, comments aside: the 68 lines that go
+# Text first, comments aside: the 66 lines that go
 # are the label, the filter of the chart's groups, of infrared-platform and of
 # infrared-kubernetes, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the five lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
 # InfraredApplicationsNotAtRest's (two and one), the two of
 # InfraredActorLeftBehind's, the two of InfraredGiteaCorrectionsRepeating's (one
-# and one), the three of InfraredRunsHeld's, the two of
-# InfraredWorkflowTripped's, the three of InfraredImageNotPulled's (two and
-# one), the seven lines of the
+# and one), the three of InfraredRunsHeld's, the three of
+# InfraredImageNotPulled's (two and one), the seven lines of the
 # copy of Grype's database's since and cost that query the store, the
 # certificates' description, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
@@ -5676,7 +5671,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 68 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 66 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));
