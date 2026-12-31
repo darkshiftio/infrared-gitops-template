@@ -101,6 +101,7 @@ Every `.tmpl` is executed against this value (JSON names equal Go names):
 | `.AdmissionPolicies` | absent or `false`, `true` | the operator's `INFRARED_ADMISSION_POLICIES`, the chart's `tenancy.admissionPolicies.enabled`: the operator's admission policies on tenants' namespaces (ADR 0066 D6), which the `infrared` Application carries |
 | `.DenyLogging` | absent or `false`, `true` | the operator's `INFRARED_DENY_LOGGING`, the chart's `tenancy.denyLogging.enabled`: GKE logs the denies of tenants' namespaces (ADR 0066 D10), which the `infrared` Application carries |
 | `.ArgoCDRestrictDefaultProject` | absent or `false`, `true` | the operator's `INFRARED_ARGOCD_RESTRICT_DEFAULT_PROJECT`, the chart's `tenancy.argoCD.restrictDefaultProject`: Argo CD's default project takes the platform org's gitops repo alone (ADR 0066 D10), which the `infrared` Application carries |
+| `.ArgoCDOrgClusterMemory` | absent or `""`, a quantity such as `4Gi` | the operator's `INFRARED_ARGOCD_ORG_CLUSTER_MEMORY`, the chart's `tenancy.argoCD.orgClusterMemory`: Argo CD runs two application controllers, one of them for the clusters orgs own, each with this memory limit (see "The clusters orgs own"); the `infrared` Application carries the setting |
 | `.BuildCaps` | absent or `""`, one line of JSON | the operator's `INFRARED_BUILD_CAPS`, the Infrared chart's `tenancy.buildCaps` as `{"enabled":true,"deadlineMinutes":...,"minutesPerOrgPerDay":...}`: each tenant build's deadline and its org's build minutes a UTC day (workspace TODO 473). The operator keeps them; the `infrared` Application carries the setting (see "The caps"). `hack/render` refuses anything but one line of JSON with `"enabled":true` and those two keys |
 | `.TenantStorage` | absent or `""`, one line of JSON | the operator's `INFRARED_TENANT_STORAGE`, the chart's `tenancy.tenantStorage` as `{"enabled":true,"capGi":...,"minDiskGi":...}`: the cap on every tenant org's volumes together (workspace TODO 473), which the `infrared` Application carries |
 | `.MetricsStorage` | absent or ``, `40Gi` | the operator's `INFRARED_METRICS_STORAGE`, the Infrared chart's `operator.metricsStorage`: the size of the install's own metrics store, VMSingle's claim, or on k3s with the stores the `emptyDir` its data is on (infrared-docs-internal ADR 0075; see "The metrics store's size"). The canonical form of a whole number above zero of `Mi`, `Gi` or `Ti` (`hack/render` refuses anything else); empty is `10Gi`, as before the field existed |
@@ -238,6 +239,7 @@ its data while they are unset (`make verify` checks it).
 without the stores and the registry: the operator does all of it. It leaves
 each out of its data while it is unset (`make verify` checks it).
 `.BuildCaps` and `.TenantStorage` do the same.
+`.ArgoCDOrgClusterMemory` changes the `argocd` and the `infrared` Application.
 `.MetricsStorage` changes only the `victoria-metrics-k8s-stack` Application,
 nothing in it but VMSingle's claim, or on k3s with the stores its `emptyDir`
 and the comment that names its size; the operator leaves it out of its data
@@ -348,6 +350,7 @@ set, so a cluster without it renders the same file as before:
 | `.AdmissionPolicies` | `tenancy.admissionPolicies.enabled: true` |
 | `.DenyLogging` | `tenancy.denyLogging.enabled: true` |
 | `.ArgoCDRestrictDefaultProject` | `tenancy.argoCD.restrictDefaultProject: true` |
+| `.ArgoCDOrgClusterMemory` | `tenancy.argoCD.orgClusterMemory` |
 | `.BuildCaps` | `tenancy.buildCaps`, the JSON as it is |
 | `.TenantStorage` | `tenancy.tenantStorage`, the JSON as it is |
 
@@ -413,7 +416,7 @@ pull secret, existing Secrets, build registry, and the install's settings in
 | 18 | `stores-restore` (Stores and a backup bucket, while a restore is in progress) | `components/stores-restore`: the buckets' copy back, once the restore has brought Postgres's records back | rclone 1.76.1, by digest |
 | 19 | `stores-credentials` (Stores, with Registry or the backups' recipients) | `components/stores-credentials`: ClusterSecretStore `infrared-stores` | — |
 | 20 | `zot` (Stores and Registry) | https://zotregistry.dev/helm-charts `zot` + `components/zot` | chart 0.1.125 (Zot v2.1.24, by digest) |
-| 20 | `substrate-crds` (Stores, Registry and SubstrateCapable) | `components/substrate-crds`, vendored from Agent Substrate | v1.0.0 (`b34fbee`, see "Agent Substrate") |
+| 20 | `substrate-crds` (Stores, Registry and SubstrateCapable) | `components/substrate-crds`, vendored from Agent Substrate | v1.1.0 (`16a64bf`, see "Agent Substrate") |
 | 21 | `substrate-podcert` (the same) | `components/substrate-podcert` | the same, upstream's images by digest |
 | 22 | `substrate` (the same) | `components/substrate` | the same, upstream's images by digest |
 | 23 | `substrate-actors` (the same) | `components/substrate-actors` | the same |
@@ -1461,14 +1464,14 @@ on kind (P2).
 ### Agent Substrate
 
 With `.Stores`, `.Registry` and `.SubstrateCapable` together the template runs
-Agent Substrate 1.0, the agent runtime: actors in gVisor sandboxes on warm
+Agent Substrate 1.1, the agent runtime: actors in gVisor sandboxes on warm
 worker pods, suspended to SeaweedFS and resumed on demand. Four Applications,
 each labelled `infrared.darkshift.io/layer: agent-runtime`, in the waves 20 to
 23:
 
 | Wave | Application | What |
 |---|---|---|
-| 20 | `substrate-crds` | WorkerPool, SandboxConfig and CSIDriverConfig at `ate.dev/v1`, and the ValidatingAdmissionPolicy every SandboxConfig passes. A PreSync hook first retires any of them still at `ate.dev/v1alpha1` (below). No resources finalizer: removing it leaves them. It makes `ate-system` when it is missing, for its hook, and leaves the namespace's labels to `substrate`. |
+| 20 | `substrate-crds` | WorkerPool and SandboxConfig at `ate.dev/v1`, and the ValidatingAdmissionPolicy every SandboxConfig passes. A PreSync hook first retires any CRD of Substrate's still at `ate.dev/v1alpha1` (below). No resources finalizer: removing it leaves them. It makes `ate-system` when it is missing, for its hook, and leaves the namespace's labels to `substrate`. |
 | 21 | `substrate-podcert` | The pod-certificate controller, in `podcertificate-controller-system` (Pod Security baseline): it signs each component's short-lived certificate through the cluster's `certificates.k8s.io/v1beta1` and publishes their trust bundles. A PreSync hook makes its three CAs. |
 | 22 | `substrate` | The control plane, in `ate-system` (privileged): the API (two replicas) with its `objectstore-plugin` sidecar, the identity provider `ate-idp-server` (two replicas), the controller, atelet with its sidecar on every node but those with a taint it does not tolerate (it tolerates `ate.dev/sandboxClass` and GKE's `cloud.google.com/compute-class`), the router and the egress gateway, and the NetworkPolicies on the API and the router. A PreSync hook makes the actor-identity and egress CA pools, writes the API's authentication settings and waits for what the control plane needs; a Sync hook makes the Postgres grants before the API starts. |
 | 23 | `substrate-actors` | The namespace of the platform's worker pools, `ate-workers` (privileged), with its wait. No WorkerPool runs there yet: the agents' pool comes with its own setting. |
@@ -1495,39 +1498,29 @@ that would inject one is refused.
 |---|---|
 | Records | The database `substrate_v1` on the platform's Postgres (`components/postgres/substrate-v1.yaml`), schema `substrate`, made as upstream's Postgres guide asks of a database an install provides: the NOLOGIN role `substrate_v1_owner` owns the database and the schema and runs the migrations, the NOLOGIN role `substrate_v1_readwrite` runs every other query, and a login in each, `substrate_v1_owner_user` and `substrate_v1_readwrite_user` (NOINHERIT: the API takes the role with `SET ROLE`), whose passwords are `stores/postgres-substrate-v1-owner-user` and `-readwrite-user`. The two DSNs (`sslmode=require`) and the schema are the Secret `ate-system/ate-api-server-secret-envvars`, made by an ExternalSecret through `infrared-stores`; the roles, the issuer and the snapshot location the ConfigMap `ate-api-server-envvars`. The hook `substrate-grants` makes the grants. The database `substrate` and the role `substrate`, which Substrate before 1.0 used, stay, untouched and unused. The operator's backup still dumps `substrate`, not yet `substrate_v1`. |
 | Snapshots | One cluster-wide location, `s3://ate-snapshots/v1` (`--snapshot-location`): an atespace's snapshots go under `v1/atespaces/<atespace>/`. No template names a location of its own, which at 1.0 is a preview feature (`PerTemplateSnapshotLocation`), not turned on. The `objectstore-plugin` sidecars of the API and atelet read and write it as the S3 identity `ate-snapshots-v1` (Read, Write, List and Tagging on the bucket `ate-snapshots`; `stores/seaweedfs-s3-ate-snapshots-v1`, copied to `ate-system/ate-s3-credentials-v1` through `infrared-stores`), path-style at `http://seaweedfs-s3.stores.svc:8333`; the API itself and atelet refuse to start with any storage setting. The identity `ate-snapshots` and every object from before 1.0 stay, unused. |
-| Substrate's images | upstream's, `ghcr.io/agent-substrate/substrate`, by tag and digest; with `.SubstrateRegistry`, that registry path instead, by the same tags and digests: the kustomizations of `substrate` and `substrate-podcert` rename them (kustomize `images`), so that path must hold each of them before an install moves to new pins. On GKE the nodes pull from Artifact Registry as their own service account. With an `.ImagePullSecret`, the store `infrared-platform` copies that Secret into `podcertificate-controller-system`, `ate-system` and `ate-workers`, and every Substrate pod pulls with it. atelet fetches gVisor from Google's public bucket, by the version and checksum `gvisor-default` names: 20261207.3 on amd64 (`v9-amd64`), for its security fixes, which upstream took as its default in v1.1.0; every earlier version is `Disabled`. On arm64 it stays 20261102.0 until Substrate 1.1, since 1.0 does not know four processor features the newer one prints and a Mac's workers would not start. A change of version restarts no worker: a running actor keeps the version it started on, and the next starts on the new one. |
+| Substrate's images | upstream's, `ghcr.io/agent-substrate/substrate`, by tag and digest; with `.SubstrateRegistry`, that registry path instead, by the same tags and digests: the kustomizations of `substrate` and `substrate-podcert` rename them (kustomize `images`), so that path must hold each of them before an install moves to new pins. On GKE the nodes pull from Artifact Registry as their own service account. With an `.ImagePullSecret`, the store `infrared-platform` copies that Secret into `podcertificate-controller-system`, `ate-system` and `ate-workers`, and every Substrate pod pulls with it. atelet fetches gVisor from Google's public bucket, by the version and checksum upstream's `gvisor-default` names; every version before 20261207.3 is `Disabled`, for that release's security fixes. A change of version restarts no worker: a running actor keeps the version it started on, and the next starts on the new one. |
 | Actor images | atelet pulls them itself. On `.Cloud` `gcp` (GKE's nodes) it uses the node's own image credential provider, upstream's GKE host paths and flags, so it pulls as the node's service account, from Artifact Registry say; elsewhere those flags and host paths go and it pulls anonymously. With `--localhost-registry-replacement=<Registry>` an image named on `localhost` (or a loopback address) is pulled from the registry inside the cluster instead, over plain HTTP. Its image cache is `/var/lib/ate/image-cache-v1` (`--image-cache-dir`): atelet 1.0 refuses the cache an install before it left at `/var/lib/ate/image-cache` (layout version 1, where 1.0 reads 3) and does not start, so that one is left as it is. |
 | Callers | The API's one bootstrap owner, always a global owner (`--authz-bootstrap-owners`), is Infrared's operator: `system:serviceaccount:<.InfraredNamespace>:infrared-operator`, the chart's operator ServiceAccount, as its token names it. No access policy is written here. The router serves TLS alone, the Service's port 443 (to 8443, HTTPS) and 8444 (CONNECT over TLS), and admits only a client whose pod certificate from the pod-identity signer carries a SPIFFE ID on its allowlist (`--ingress-allowed-spiffe-ids`): `spiffe://cluster.local/ns/<.InfraredNamespace>/sa/infrared-operator`, the operator's, once the chart projects it one. A request names its actor in the header `ate-target-actor: <atespace>/<actor>` and reaches the actor's port 80; another port is a `CONNECT` to `<host>:<port>` on 8444. |
 | Actors' identity | `ate-idp-server`, the Service `idp` (`https://idp.ate-system.svc`), serves the keys of `actor-id-jwt-pool-v1`, which the API signs actors' JWTs with as that issuer. |
-| Egress | One gateway; an actor reaches only what its EgressPolicy names. For an `https` rule it terminates TLS with a certificate it mints per server name from `egress-mitm-ca-pool`; the controller publishes that CA's root as the ClusterTrustBundle `egress-mitm.ate.dev:mitm:primary-bundle`, which an actor trusts through a `systemInfo` volume's `trustBundle` naming `egress-mitm.ate.dev` (with `system-roots.ate.dev` for everything else). It never dials loopback, link-local or the clouds' metadata servers, by name or by address, whatever a policy names, `*` included: 403 `egress gateway does not connect to loopback, link-local or metadata addresses`. That refusal is upstream v1.0.1's, taken alone (below). It does not refuse a private address: a rule for `*` still opens its port on Services and pods. |
+| Egress | One gateway; an actor reaches only what its EgressPolicy names. For an `https` rule it terminates TLS with a certificate it mints per server name from `egress-mitm-ca-pool`; the controller publishes that CA's root as the ClusterTrustBundle `egress-mitm.ate.dev:mitm:primary-bundle`, which an actor trusts through a `systemInfo` volume's `trustBundle` naming `egress-mitm.ate.dev` (with `system-roots.ate.dev` for everything else). It never dials loopback, link-local or the clouds' metadata servers, by name or by address, whatever a policy names, `*` included: 403 `egress gateway does not connect to loopback, link-local or metadata addresses`. It does not refuse a private address: a rule for `*` still opens its port on Services and pods. |
 
 A fix upstream ships in a later patch release as settings alone can be taken
 before the release: `.fixes` in `scripts/substrate-images.json` names the
 upstream file, that release's tag and its commit, and the vendoring takes that
 one file from there, refusing one that differs from the pinned release's in
-anything but its ConfigMaps. One is taken now: `atenet-egress.yaml` from
-v1.0.1, because at v1.0.0 a policy's `*` let an actor reach the metadata server
-of the gateway's node by a name that resolves to it. The gateway's pod carries
-its settings' checksum (`infrared.darkshift.io/egress-settings`), so a change to
+anything but its ConfigMaps. None is taken now. The gateway's pod carries its
+settings' checksum (`infrared.darkshift.io/egress-settings`), so a change to
 them starts a new gateway beside the old one, which closes the connections it
-still holds as it stops. A move to a release that holds the fix takes the entry
-out. Whether a running gateway refuses them, read from its own Envoy (`14 of 14`
-with the fix, `0 of 14` without; the dump lists each of the seven ways out
-twice):
-
-```bash
-kubectl --context <cluster> -n ate-system port-forward deploy/atenet-egress 15011:15000   # in one terminal
-curl -s http://127.0.0.1:15011/config_dump | jq -r '[.. | .dns_cache_config? | select(.)
-  | [.resolved_address_filter.ranges[]?.address_prefix] | any(. == "169.254.0.0")]
-  | "\(map(select(.)) | length) of \(length)"'
-```
+still holds as it stops. Since 1.1 its Envoy no longer shows its settings
+(`/config_dump` answers 403), so the checksum on the running pod says which it
+started with.
 
 The hooks do what Substrate's installer (`ate-setup`) does by hand, and each is
 safe to run again:
 
 | Hook | What it does |
 |---|---|
-| `substrate-crds-retire` (PreSync, in `substrate-crds`) | Deletes each of Substrate's three CRDs that exists and does not serve `ate.dev/v1`, with every object of its kind, and waits until it is gone; the sync then applies the v1 CRDs. A CRD that serves v1 it leaves alone, so it acts once, on an install before Substrate 1.0, whose WorkerPool, SandboxConfig and workers it deletes: forward only. |
+| `substrate-crds-retire` (PreSync, in `substrate-crds`) | Deletes each of the three CRDs of Substrate before 1.0 that exists and does not serve `ate.dev/v1`, with every object of its kind, and waits until it is gone; the sync then applies the v1 CRDs. A CRD that serves v1 it leaves alone, so it acts once, on an install before Substrate 1.0, whose WorkerPool, SandboxConfig and workers it deletes: forward only. |
 | `substrate-podcert-prepare` (PreSync) | The CA pools `service-dns-ca-pool`, `pod-identity-ca-pool` and `postgres-ca-pool` in `podcertificate-controller-system`, made once. The third signs only the bundled Postgres's logins, which this install never asks for, but the controller does not start without it. |
 | `substrate-prepare` (PreSync) | The pools `actor-id-jwt-pool-v1` (ES256), `actor-id-ca-pool-v1` (an ECDSA P-256 CA), `actor-id-ca-certs-v1` (its root alone) and `egress-mitm-ca-pool` (an ECDSA P-256 CA), made once; the ConfigMap `ate-api-authentication`, strictly parsed at 1.0: one JWT provider, the cluster's ServiceAccount tokens for the audience `api.ate-system.svc`, the issuer read from the cluster's discovery document; then waits for Substrate's CRDs at `ate.dev/v1`, the three trust bundles, the Postgres, SeaweedFS's S3 gateway and the stores. |
 | `substrate-grants` (Sync, wave -1) | After the DSNs (wave -2) and before the API (wave 0): signs in as `substrate_v1_owner_user`, takes `substrate_v1_owner`, and closes the schema `substrate` to PUBLIC, opens it to `substrate_v1_readwrite`, and gives that role the owner's default privileges on tables, sequences, routines and types, and the same on what exists. It waits first for CloudNativePG to make the login, the database and the schema. |
@@ -1590,6 +1583,19 @@ old S3 keys (`ate-system/ate-s3-credentials`) and of the pull secret in
 actors and access policies at 1.0 are records in `substrate_v1` and start
 empty. Before an install with `.SubstrateRegistry` moves, copy each image of
 the new pins there by digest.
+
+**An install at Substrate 1.0 moves to 1.1 with its pin, while no step runs.**
+Upstream's order is the pod-certificate controller, atelet, the workers, the
+API (whose first new pod moves `substrate_v1`'s schema, forward only), the CRDs
+with the controller, then the gateways. Argo CD moves the four Applications at
+once, so for some minutes parts meet that upstream does not support together: a
+worker newer than its atelet, an API newer than a worker. A step started then
+can fail and run again. So before the pin moves: copy each image of the new
+pins where `.SubstrateRegistry` is set, copy the database `substrate_v1` (the
+operator's backup leaves it out), and wait until no step runs. The agents'
+workers restart up to twice, since 1.1 changes their pod too, and Argo CD prunes the
+CRD CSIDriverConfig, which 1.1 no longer has. The way back is the earlier pin:
+1.0 reads the moved schema, and nothing older does.
 
 Three checks run against a cluster, never from CI, from the place the policy
 admits:
@@ -2035,6 +2041,17 @@ has a route to `infrared-platform` before it; until workspace TODO 1494 it was
 dropped unseen. Before this the chart's default sent everything unrouted to a
 blackhole.
 
+Every rule reads this install's own series alone, the chart's and the
+template's, whatever other installs' series its store holds. vmalert sends a
+rule group's `params` with each of its queries, and VMSingle holds every series a
+query reads to `extra_filters`: this install's platform, none (most recorded
+series), or one with a slash (the kubelet's `kubernetes_build_info` names an
+operating system and architecture there). The chart's groups get it from
+`defaultRules.group.spec.params`; a VMRule of the template's sets it on each of its
+groups, and `scripts/verify.sh` fails without it. A rule that has to read another
+install's series, such as one of the telemetry plane's own, belongs in a VMRule of
+that install's, without the filter.
+
 The rules are the VMRule `monitoring/infrared-platform`, each on this install's
 own platform label (on the plane VMSingle holds every install's series), with
 `severity` and `infrared_platform: "true"` and never `infrared_product`; the
@@ -2058,6 +2075,10 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredCertificateNotRenewed` | a certificate is more than a day past the day cert-manager should have renewed it (`certmanager_certificate_renewal_timestamp_seconds`, the scrape `cert-manager`), by `issuer_name`, at once. Not where cert-manager is among the disabled components | warning |
 | `InfraredModelKeyRefused` | Anthropic refused a model call of one of the install's own orgs, or of one that reaches Claude through the install's federation, and no agent step of that org has succeeded since: the operator's `infrared_model_calls_total` with the error `invalid_request_error` (a key out of credit, or over a spend limit), `authentication_error`, `permission_error` or `billing_error`, against `infrared_step_attempts_total{outcome="succeeded"}`; its value is how many orgs | critical |
 | `InfraredDailyAuditFailed` | a step of the AgentWorkflow `daily-audit` failed in the last 25 hours, by `org`, at once: the operator's `infrared_step_attempts_total` with the outcome `failed` or `dead_lettered`. Not of an org that signed itself up, and not where Anthropic refused an audit's model call, which is the alert above | warning |
+| `InfraredApplicationsNotAtRest` | one or more of the install's own Argo CD Applications have not been in sync and healthy for 55 of the last 60 minutes, all of them in one alert: `argocd_app_info` (the scrape `argocd`) with a `sync_status` other than `Synced`, or a `health_status` other than `Healthy` or `Suspended`. Not an org's Products (the projects `products` and `org-<org>`), and not the sync of one a person took off automatic sync | warning |
+| `InfraredActorLeftBehind` | for an hour, more agent steps have held an actor of Agent Substrate's than runs are at work: the operator's `infrared_actor_pool_steps` above its `infrared_runs{phase="Running"}`; its value is how many steps | warning |
+| `InfraredGiteaCorrectionsRepeating` | the operator has set the same kind of setting of an org's Gitea steps user or team back more than 3 times in 3 hours, for 15 minutes: its `infrared_gitea_corrections_total`, by `object` (`steps_user`, `steps_team`, `team_member`, `team_repository`), one alert for each however many orgs; its value is how many orgs | warning |
+| `InfraredImageNotPulled` | with `.Stores` and `.Registry` only, where the template runs the registry: one or more containers have waited ten of the last twelve minutes for an image from the install's own registry, on its cluster or on a workload cluster, all of them in one alert: `kube_pod_container_status_waiting_reason` with `ImagePullBackOff` or `ErrImagePull`, of a container whose `image_spec` (`kube_pod_container_info`) begins with the registry's address; its value is how many containers | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
 The conformance alerts (workspace TODO 832: a run stood in its deletion for a
@@ -2121,6 +2142,59 @@ the three, `sre-daily-audit`, is what follows every other alert until its cause
 is gone. It is one alert for an org, however many Products' audits failed. The 25
 hours reach the next night's audits, so the same failure two nights running is
 still one alert, and one that ends means a night without a failure.
+
+`InfraredApplicationsNotAtRest` (workspace TODO 1525) is for what Argo CD cannot
+bring to rest: a manifest it cannot render, a field another writer keeps, a pod
+that never becomes ready. What was there goes on running, so nothing looks
+wrong, but no change arrives and nothing undoes a hand change. Before this, one
+that could not be rendered stood so for four weeks. The hour is counted for each
+Application by itself, so a release that keeps one after the other busy fires
+nothing, and one that goes from one bad state into another does not begin anew.
+All of them are one alert, since a cause such as a repository that does not
+answer stops many: the `summary` counts them and the `description` names ten.
+Argo CD's own target is watched by the chart's `TargetDown`. The scrape keeps
+`argocd_app_info` alone, without the repository's address.
+
+`InfraredActorLeftBehind` (workspace TODO 1527) is for an actor of Agent
+Substrate's that its run no longer knows. The operator ends a step's attempt with
+the step, and its sweep, every ten minutes, one whose run has ended, so an hour
+says that both failed. Before this, one held a worker for 2.7 days. A run's steps
+go one after the other, so there are never more steps on actors than runs at
+work. A run at work hides a lost one while it lasts: on a busy install the alert
+may come only when the install rests. Without an elastic pool of workers
+(the chart's `runner.actors.maxWorkers`) the operator counts no steps, and it
+never fires.
+
+`InfraredGiteaCorrectionsRepeating` (workspace TODO 1513) is for a setting of
+Gitea that the operator and something else keep changing between them. The
+operator checks each org's steps user and steps team every 30 minutes, and sets
+back what it finds changed: a person's change is set back once. Gitea answers
+`none` for a team given by units, whatever permission it was made with, and the
+operator took that for a change: it set every org's steps team back on every
+pass, recording an Event each time, and nothing said so. At two passes an hour
+the fourth correction comes an hour and a half after the first, more than 3 in 3
+hours; a restart of the operator adds a pass, and a slower loop, once an hour,
+stays below it. Each kind of setting is one alert however many orgs it is set back in,
+since one cause sets it back in all of them, and the `description` names ten. The
+Events `GiteaStepsTeamChanged` and `GiteaStepsUserChanged` on the GitProvider
+`gitea` in the org's namespace say what each pass set back. It ends once 3 hours
+hold 3 or fewer, an hour and a half after the loop stops.
+
+`InfraredImageNotPulled` is for an image the install holds and a pod does not
+get. The registry inside the cluster is the install's, and so is the credential
+that reads it, so a container that waits for an image from there mostly waits for
+the install, whoever's app it is. An app that names an image nobody pushed waits
+too, and its `description` says how to tell them apart: so it carries
+`infrared_investigate: "false"` and `infrared_slack: "true"`, a person reads it, and
+no investigation starts. A few minutes are normal, while the registry
+starts or a credential arrives; ten are not. The ten are counted for each
+container by itself, out of the last twelve since a read may fail, so several
+that wait a little one after the other fire nothing. The kubelet gives its two
+reasons in turns, which is one wait. All that waited ten minutes are one alert:
+the `summary` counts them and the `description` names ten, each with its cluster,
+since a workload cluster's pods are seen wherever Infrared reads that cluster's
+metrics. An image from another registry is left out, a matter for whoever chose
+it, and so is an init container, whose waiting has a series of its own.
 
 The chart's own `ServiceDown` and `TargetDown` fire beside these for the
 stack's components, and take the same route.
@@ -2186,7 +2260,8 @@ the API's platform receiver as before. Two routes follow the receiver `none`'s:
 the first to the receiver `slack`, with `continue` and a `repeat_interval` of
 24h, the second to `infrared-platform` again, since a route that matches takes
 the alert from the root's receiver even with `continue`. The alerts on the copy
-of Grype's database and on a refused model key carry the label.
+of Grype's database, on a refused model key and on an image that is not pulled
+carry the label.
 
 The receiver `slack` reads the webhook's URL from
 `/etc/vm/secrets/infrared-alerts-slack/url` at each message (`api_url_file`),
@@ -2499,6 +2574,18 @@ starts with it on has no such window.
 pod in `stores`: the filer, master and volume servers refuse a caller without a
 token or a certificate, and the S3 gateway still serves the registry's bucket.
 It runs against a cluster, never from CI.
+
+### The clusters orgs own
+
+With `.ArgoCDOrgClusterMemory` (the Infrared chart's
+`tenancy.argoCD.orgClusterMemory`, such as `4Gi`; empty by default) Argo CD runs
+two application controllers: `argocd-application-controller-0` for this cluster
+and the platform's workload clusters, `argocd-application-controller-1` for the
+clusters orgs own, each with that memory limit. The operator names a cluster's
+controller in its cluster Secret (`shard`). The `argocd` Application makes the
+second controller with one patch on the vendored StatefulSet: two replicas,
+`ARGOCD_CONTROLLER_REPLICAS`, and the memory. It needs an operator that fills the
+field, so an install takes this version of the template after that operator.
 
 ### The rest of the tenancy
 

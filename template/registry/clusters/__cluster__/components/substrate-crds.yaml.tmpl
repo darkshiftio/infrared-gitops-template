@@ -14,9 +14,9 @@
 #                          itself to the API and the router
 #   23  substrate-actors   the namespace of the platform's worker pools
 #
-# This is the first (components/substrate-crds): WorkerPool, SandboxConfig and
-# CSIDriverConfig at ate.dev/v1, vendored from the pinned release. A PreSync
-# hook first retires any of them an install before Substrate 1.0 left at
+# This is the first (components/substrate-crds): WorkerPool and SandboxConfig at
+# ate.dev/v1, vendored from the pinned release. A PreSync hook first retires
+# any CRD an install before Substrate 1.0 left at
 # ate.dev/v1alpha1, with every object of its kind; it runs in ate-system, which
 # this Application makes when it is missing, without managing its labels (the
 # substrate Application does). Each later one waits, in a PreSync hook, for

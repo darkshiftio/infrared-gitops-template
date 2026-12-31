@@ -190,7 +190,7 @@
 #     infrared.darkshift.io/layer: agent-runtime, each making its namespace;
 #     the CRDs at ate.dev/v1 alone, and a PreSync hook that deletes only a
 #     Substrate CRD that does not serve v1; every image by digest, Substrate's
-#     own upstream's v1.0.0 from scripts/substrate-images.json (or the same
+#     own upstream's v1.1.0 from scripts/substrate-images.json (or the same
 #     tags and digests from SubstrateRegistry), nothing left to ko, no
 #     PodMonitoring; snapshots at s3://ate-snapshots/v1 as the S3 identity
 #     ate-snapshots-v1 on the objectstore-plugin sidecars alone, and records in
@@ -282,7 +282,9 @@
 #     root route to the API's platform receiver with the operator's token
 #     mounted, which the org routes merge into, an alert about an org's own
 #     namespace and no Product kept on it, and a builds namespace's
-#     waiting or unready pods routed to none; the VMRule infrared-platform
+#     waiting or unready pods routed to none; every rule group, the chart's and
+#     the template's, on this install's own series alone (params.extra_filters),
+#     and no VMRule outside the stack; the VMRule infrared-platform
 #     (the API, the operator, the store, the conformance runs, and with a URL
 #     the writes), every rule with severity and infrared_platform and none
 #     with infrared_product, the conformance runs' two (a run 30 minutes past
@@ -760,7 +762,7 @@ for v in "${variants[@]}"; do
 done
 
 # Agent Substrate's own kinds have no public schema: kubeconform checks them
-# against the vendored CRDs' (WorkerPool, SandboxConfig, CSIDriverConfig).
+# against the vendored CRDs' (WorkerPool, SandboxConfig).
 mkdir -p "$work/schemas"
 kubectl kustomize "$work/substrate/components/substrate-crds" >"$work/substrate-crds.yaml"
 for kind in $(yq -N -r 'select(.kind == "CustomResourceDefinition") | .spec.names.kind' "$work/substrate-crds.yaml"); do
@@ -924,6 +926,16 @@ for v in "${variants[@]}"; do
     else
       bad "$variant: cert-manager's scrape is missing or wrong: $(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager") | .spec | tojson')"
     fi
+    # Argo CD's application controller, which InfraredApplicationsNotAtRest
+    # reads (workspace TODO 1525): one series, with the Application's own
+    # labels, and without its repository's address or its last operation.
+    if [ "$(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "argocd") | .spec | [.namespaceSelector.matchNames[0], .selector.matchLabels["app.kubernetes.io/name"], .endpoints[0].port, (.endpoints[0].honorLabels | tostring), (.endpoints[0].metricRelabelConfigs[] | .action + " " + .regex)] | join(" ")')" \
+        = "argocd argocd-metrics metrics true keep argocd_app_info labeldrop repo|dest_server|hydrator_status|operation|phase" ] \
+      && [ "$(yq 'select(.kind == "Service" and .metadata.name == "argocd-metrics") | .metadata.labels["app.kubernetes.io/name"] + " " + .spec.ports[0].name' "$out/components/argocd/install.yaml")" = "argocd-metrics metrics" ]; then
+      ok "$variant: the metrics stack reads whether each Argo CD Application is in sync and healthy, and nothing else of Argo CD"
+    else
+      bad "$variant: Argo CD's scrape is missing or wrong: $(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "argocd") | .spec | tojson')"
+    fi
     # Every series the stack scrapes carries cluster and platform, both the
     # install's name, as a Mac's stack writes them (localred finding T4); a
     # platform the API sets itself (infrared_telemetry_writes_total) is kept,
@@ -960,13 +972,36 @@ for v in "${variants[@]}"; do
     else
       bad "$variant: the Alertmanager's root route or its receiver is wrong: $(sel "$vm_app" "$vo.alertmanager | tojson")"
     fi
+    # Every rule reads this install's own series, whatever its store holds of
+    # other installs (README "An install's own alerts"): vmalert sends a group's
+    # params with each query, and the store holds every selector to
+    # extra_filters. The chart's sync job gives its groups defaultRules.group's
+    # spec, less what a group's own spec sets; each VMRule of the template's says
+    # it on each group, and there is none outside the stack.
+    want_own="{platform=~\"$want_platform|.*/.*|\"}"
+    own_json="$(sel "$vm_app" "$vo | {\"chart\": .defaultRules.group.spec, \"set\": [.defaultRules.groups // {} | .[] | select(.spec | has(\"params\"))], \"own\": [.extraObjects[] | select(.kind == \"VMRule\") | .metadata.name as \$r | .spec.groups[] | {\"rule\": \$r, \"group\": .name, \"params\": .params}]} | tojson")"
+    if jq -e --arg f "$want_own" '.chart == {params: {extra_filters: [$f]}} and .set == [] and ([.own[].rule] | contains(["infrared-platform", "infrared-kubernetes"]))
+          and all(.own[]; .params == {extra_filters: [$f]})' <<<"$own_json" >/dev/null \
+      && [ "$(grep -rl 'kind: VMRule$' "$out")" = "$vm_app" ]; then
+      ok "$variant: every alert and recording rule reads the series of platform $want_platform, of none and of an operating system and architecture, and no other install's: the chart's groups and $(jq -r '[.own[].group] | join(", ")' <<<"$own_json")"
+    else
+      bad "$variant: a rule group reads more than this install's own series ($want_own): $own_json $(grep -rl 'kind: VMRule$' "$out" | tr '\n' ' ')"
+    fi
     vmrule_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"VMRule\" and .metadata.name == \"infrared-platform\") | tojson")"
     want_rules="InfraredAPIDown:critical InfraredOperatorDown:critical InfraredOperatorReconcileErrors:warning InfraredMetricsStoreDown:critical"
     want_rules="$want_rules InfraredConformanceRunStuck:warning InfraredTemplateConformanceStale:warning"
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
     want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning InfraredModelKeyRefused:critical"
-    want_rules="$want_rules InfraredDailyAuditFailed:warning"
+    want_rules="$want_rules InfraredDailyAuditFailed:warning InfraredApplicationsNotAtRest:warning InfraredActorLeftBehind:warning"
+    want_rules="$want_rules InfraredGiteaCorrectionsRepeating:warning"
+    own_registry=""
+    if [ -n "$data_file" ]; then
+      own_registry="$(jq -r 'if .Stores then .Registry // "" else "" end' "$data_file")"
+    elif grep -qw -- -stores <<<"${extra:-}"; then
+      own_registry="$(sed -n -E 's/(^|.* )-registry ([^ ]+).*/\2/p' <<<"$extra")"
+    fi
+    [ -n "$own_registry" ] && want_rules="$want_rules InfraredImageNotPulled:warning"
     [ -n "$tele_url" ] && want_rules="$want_rules InfraredTelemetryWritesFailing:warning"
     if [ "$(jq -r '[.spec.groups[0].rules[] | .alert + ":" + .labels.severity] | join(" ")' <<<"$vmrule_json")" = "$want_rules" ] \
       && jq -e '[.spec.groups[0].rules[] | select(.labels.infrared_platform != "true" or has("labels") and (.labels | has("infrared_product")))] | length == 0' <<<"$vmrule_json" >/dev/null \
@@ -1012,7 +1047,7 @@ for v in "${variants[@]}"; do
           and (.annotations.summary | contains("{{ `{{ $labels.template }}` }}"))
           and (.annotations.description | contains("{{ `{{ $labels.suite }}` }}")))' <<<"$conformance_rules" >/dev/null \
       && [ "$(jq -c 'map(.keep_firing_for)' <<<"$conformance_rules")" = '[null,"15m","15m","15m"]' ] \
-      && jq -e '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length == 9' <<<"$vmrule_json" >/dev/null \
+      && [ "$(jq '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length' <<<"$vmrule_json")" = "$([ -n "$own_registry" ] && echo 10 || echo 9)" ] \
       && [ -n "$stuck_after" ] && [ $((12 + 90 * 60 + stuck_after)) -le $((121 * 60)) ]; then
       ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs, and for installs a failed last run and no pass in 60 hours, never of a suspended suite; the last three hold 15 minutes without the series; each not investigated; a series no run has written alerts nothing"
     else
@@ -1096,6 +1131,73 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       ok "$variant: a step of the night's audits that failed alerts on platform $want_platform, one alert for an org until 25 hours later, not for a refused model key nor for an org that signed itself up"
     else
       bad "$variant: the failed audits' alert is wrong: $audit_rule"
+    fi
+    # Applications Argo CD has not brought to rest for an hour (workspace TODO
+    # 1525; README "An install's own alerts"): the hour is each Application's
+    # own, less five minutes, and all of them are one alert. Not an org's, whose
+    # release says so, and not the sync of one a person took off automatic sync.
+    app_mine="argocd_app_info{job=\"argocd-metrics\", platform=\"$want_platform\", project!~\"products|org-.+\""
+    want_apps="count(count_over_time((max by (name) (
+  $app_mine, autosync_enabled=\"true\", sync_status!=\"Synced\"}
+  or $app_mine, health_status!~\"Healthy|Suspended\"}
+))[1h:1m]) >= 55)"
+    apps_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredApplicationsNotAtRest")' <<<"$vmrule_json")"
+    if [ "$(jq -r '.expr' <<<"$apps_rule")" = "$want_apps" ] \
+      && jq -e --arg p "$want_platform" '(has("for") | not) and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true"}
+          and (.annotations | keys) == ["description", "summary"]
+          and (.annotations.summary | startswith("{{ `{{ $value }}` }} of this install"))
+          and (.annotations.description | (split("platform=\\\"" + $p + "\\\"") | length) == 3 and contains("limitk(10, ") and contains("{{ . | label \"name\" }}"))' <<<"$apps_rule" >/dev/null; then
+      ok "$variant: Applications Argo CD has not brought to rest for an hour are one alert on platform $want_platform, an org's Products and what a person holds out of sync left out"
+    else
+      bad "$variant: the alert on Applications that are not at rest is wrong: $apps_rule"
+    fi
+    # An actor no run is at work in (workspace TODO 1527; README "An install's
+    # own alerts"): more steps on actors than runs at work, for an hour, on this
+    # platform alone. An operator just started counts no runs for a moment.
+    want_actor="max(infrared_actor_pool_steps{job=\"infrared-operator\", platform=\"$want_platform\"})
+> (sum(infrared_runs{job=\"infrared-operator\", platform=\"$want_platform\", phase=\"Running\"}) or vector(0))"
+    actor_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredActorLeftBehind")' <<<"$vmrule_json")"
+    if [ "$(jq -r '.expr' <<<"$actor_rule")" = "$want_actor" ] \
+      && jq -e '.for == "1h" and .labels == {severity: "warning", infrared_platform: "true"} and (.annotations | keys) == ["description", "summary"]' <<<"$actor_rule" >/dev/null; then
+      ok "$variant: an actor of Agent Substrate's that no run is at work in for an hour is an alert on platform $want_platform"
+    else
+      bad "$variant: the alert on an actor left behind is wrong: $actor_rule"
+    fi
+    # A setting of the Gitea steps user or team that the operator keeps
+    # setting back (workspace TODO 1513; README "An install's own alerts"): more
+    # than three in three hours in an org, for 15 minutes, one alert for each
+    # kind of setting however many orgs, on this platform alone. The
+    # description names the orgs from the same series.
+    want_gitea="count by (object) (sum by (org, object) (increase(infrared_gitea_corrections_total{job=\"infrared-operator\", platform=\"$want_platform\"}[3h])) > 3)"
+    gitea_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredGiteaCorrectionsRepeating")' <<<"$vmrule_json")"
+    if [ "$(jq -r '.expr' <<<"$gitea_rule")" = "$want_gitea" ] \
+      && jq -e '.for == "15m" and .labels == {severity: "warning", infrared_platform: "true"} and (.annotations | keys) == ["description", "summary"]' <<<"$gitea_rule" >/dev/null \
+      && jq -e --arg p "$want_platform" '.annotations.description | contains("infrared_gitea_corrections_total{job=\\\"infrared-operator\\\", platform=\\\"" + $p + "\\\", object=\\\"%s\\\"}[3h])) > 3")' <<<"$gitea_rule" >/dev/null; then
+      ok "$variant: a setting of the Gitea steps user or team that the operator keeps setting back is an alert on platform $want_platform, one for each kind of setting"
+    else
+      bad "$variant: the alert on Gitea settings set back again and again is wrong: $gitea_rule"
+    fi
+    # A container that waits for an image from the install's own registry
+    # (README "An install's own alerts"), where the template runs one: ten of the last
+    # twelve minutes, each container's own and either reason, on whichever
+    # cluster, so with no job; and the description lists the ones it counts.
+    if [ -n "$own_registry" ]; then
+      want_pulled="count(count_over_time((
+  max by (cluster, namespace, pod, container) (kube_pod_container_status_waiting_reason{platform=\"$want_platform\", reason=~\"ImagePullBackOff|ErrImagePull\"} == 1)
+  and on (cluster, namespace, pod, container)
+    kube_pod_container_info{platform=\"$want_platform\", image_spec=~\"${own_registry//./[.]}/.+\"}
+)[12m:1m]) >= 10)"
+      pulled_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredImageNotPulled")' <<<"$vmrule_json")"
+      if [ "$(jq -r '.expr' <<<"$pulled_rule")" = "$want_pulled" ] \
+        && jq -e 'def flat: gsub("\\s+"; " ") | gsub("\\( "; "(") | gsub(" \\)"; ")");
+            (.expr | flat | ltrimstr("count(") | rtrimstr(")")) as $counted
+            | (has("for") | not) and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true", infrared_investigate: "false", infrared_slack: "true"}
+            and (.annotations | keys) == ["description", "resolved", "summary"] and (.annotations.summary | startswith("{{ `{{ $value }}` }} container(s) "))
+            and (.annotations.description | gsub("\\\\\""; "\"") | flat | contains("limitk(10, " + $counted + ")"))' <<<"$pulled_rule" >/dev/null; then
+        ok "$variant: a container that has waited ten minutes for an image from the install's own registry, $own_registry, is an alert on platform $want_platform, all of them one"
+      else
+        bad "$variant: the alert on an image that is not pulled is wrong: $pulled_rule"
+      fi
     fi
     installs_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .data[\"infrared-installs.json\"]")"
     if [ "$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .metadata.namespace + \" \" + .metadata.labels.grafana_dashboard")" = "monitoring 1" ] \
@@ -2627,11 +2729,11 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
     # v1, and the hook that retires the v1alpha1 CRDs: forward only, its RBAC
     # read CRDs and delete these three by name.
     [ "$(line "$sc" '.kind + "/" + .metadata.name' | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')" \
-        = "ClusterRole/infrared-substrate-crds-retire ClusterRoleBinding/infrared-substrate-crds-retire CustomResourceDefinition/csidriverconfigs.ate.dev CustomResourceDefinition/sandboxconfigs.ate.dev CustomResourceDefinition/workerpools.ate.dev Job/substrate-crds-retire ServiceAccount/substrate-crds-retire ValidatingAdmissionPolicy/sandboxconfig-assets ValidatingAdmissionPolicyBinding/sandboxconfig-assets " ] \
+        = "ClusterRole/infrared-substrate-crds-retire ClusterRoleBinding/infrared-substrate-crds-retire CustomResourceDefinition/sandboxconfigs.ate.dev CustomResourceDefinition/workerpools.ate.dev Job/substrate-crds-retire ServiceAccount/substrate-crds-retire ValidatingAdmissionPolicy/sandboxconfig-assets ValidatingAdmissionPolicyBinding/sandboxconfig-assets " ] \
       && [ "$(line "$sc" 'select(.kind == "CustomResourceDefinition") | .metadata.name + ":" + ([.spec.versions[].name] | join(","))')" \
-        = "csidriverconfigs.ate.dev:v1 sandboxconfigs.ate.dev:v1 workerpools.ate.dev:v1" ] \
+        = "sandboxconfigs.ate.dev:v1 workerpools.ate.dev:v1" ] \
       && [ "$(line "$sc" 'select(.kind == "ValidatingAdmissionPolicy") | .spec.matchConstraints.resourceRules[].apiVersions[]')" = v1 ] \
-      && ok "$variant: substrate-crds holds the three CRDs at ate.dev/v1 alone, the SandboxConfig admission policy, and the hook that retires their v1alpha1" \
+      && ok "$variant: substrate-crds holds the two CRDs at ate.dev/v1 alone, the SandboxConfig admission policy, and the hook that retires their v1alpha1" \
       || bad "$variant: substrate-crds holds the wrong objects"
     retire_sh="$(sel "$sc" 'select(.kind == "Job" and .metadata.name == "substrate-crds-retire") | .spec.template.spec.containers[0].command[2]')"
     jenv() { sel "$1" "select(.kind == \"$2\" and .metadata.name == \"$3\") | (.spec.template.spec // .spec.jobTemplate.spec.template.spec).containers[0].env[] | select(.name == \"$4\") | (.value // (.valueFrom.secretKeyRef.name + \"/\" + .valueFrom.secretKeyRef.key))"; }
@@ -2656,8 +2758,8 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
     [ -z "$unpinned" ] && [ -z "$strays" ] \
       && [ "$used" = "ate-idp-server ateapi atecontroller atelet atenet envoy-dataplane objectstore-plugin podcertcontroller " ] \
       && [ -z "$(grep -rl 'ko://' "$out"/components/substrate* || true)" ] \
-      && [ "$(jq -r '.substrate.tag + " " + .tag + " " + .registry' "$substrate_pins")" = "v1.0.0 v1.0.0 ghcr.io/agent-substrate/substrate" ] \
-      && ok "$variant: every Substrate image by digest, upstream's v1.0.0 from scripts/substrate-images.json ($(wc -w <<<"$used" | tr -d ' ') of them), on $sub_reg" \
+      && [ "$(jq -r '.substrate.tag + " " + .tag + " " + .registry' "$substrate_pins")" = "v1.1.0 v1.1.0 ghcr.io/agent-substrate/substrate" ] \
+      && ok "$variant: every Substrate image by digest, upstream's v1.1.0 from scripts/substrate-images.json ($(wc -w <<<"$used" | tr -d ' ') of them), on $sub_reg" \
       || bad "$variant: Substrate's images: unpinned '$unpinned', not the pins '$strays', used '$used'"
     # From another registry, none of Substrate's images is left on ghcr.
     if [ -n "$sub_registry" ]; then
@@ -2682,7 +2784,7 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
     want_args="$want_args --client-ca-certs=/run/podidentity.podcert.ate.dev/trust-bundle.pem --ateapi-ca-file=/run/servicedns.podcert.ate.dev/trust-bundle.pem"
     want_args="$want_args --drain-delay=0s --drain-timeout=5m --objectstore-plugin-socket=/run/objectstore-plugin/node.sock"
     want_args="$want_args --image-cache-dir=/var/lib/ate/image-cache-v1"
-    want_paths="/dev /var/lib/ate /var/lib/kubelet/device-plugins /var/lib/kubelet/plugins"
+    want_paths="/dev /var/lib/ate /var/lib/atelet /var/lib/kubelet/device-plugins /var/lib/kubelet/plugins"
     if [ "$cloud" = gcp ]; then
       want_args="--image-credential-provider-config=/run/image-credential-provider/config.yaml --image-credential-provider-bin-dir=/run/image-credential-provider/bin $want_args"
       want_paths="$want_paths /etc/srv/kubernetes/cri_auth_config.yaml /home/kubernetes/bin"
@@ -2749,27 +2851,26 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       || bad "$variant: the pools, the API's volumes or the egress gateway's credential provider are wrong"
     # The egress gateway never dials loopback, link-local or the clouds'
     # metadata servers, by name or by address, even for a policy's "*"
-    # (upstream v1.0.1's settings, workspace TODO 1403): every use of Envoy's
+    # (upstream's settings since v1.0.1, workspace TODO 1403): every use of Envoy's
     # name cache carries the refusal. And the pod names its settings' checksum,
     # so a change to them restarts it.
     egress_cm='select(.kind == "ConfigMap" and .metadata.name == "atenet-egress") | .data'
     egress_sum="$(yq -N -o json -I0 "$egress_cm" "$s" | jq -cS . | sha256)"
     egress_refused="$(sel "$s" "$egress_cm | .[\"envoy.yaml\"]" | yq -N -r 'explode(.) | .. | select(tag == "!!map" and has("dns_cache_config"))
       | .dns_cache_config | (.resolved_address_filter.ranges // []) | map(.address_prefix + "/" + (.prefix_len | tostring)) | join(" ")' | sort | uniq -c | sed 's/^ *//')"
-    [ "$egress_refused" = "7 0.0.0.0/8 127.0.0.0/8 169.254.0.0/16 ::/128 ::1/128 fe80::/10 ::ffff:0.0.0.0/104 ::ffff:127.0.0.0/104 ::ffff:169.254.0.0/112 fd20:ce::254/128 fd00:ec2::254/128 fd00:ec2::23/128" ] \
-      && ok "$variant: the egress gateway dials no loopback, link-local or metadata address, on each of its 7 ways out" \
+    [ "$egress_refused" = "8 0.0.0.0/8 127.0.0.0/8 169.254.0.0/16 ::/128 ::1/128 fe80::/10 ::ffff:0.0.0.0/104 ::ffff:127.0.0.0/104 ::ffff:169.254.0.0/112 64:ff9b::0.0.0.0/104 64:ff9b::127.0.0.0/104 64:ff9b::169.254.0.0/112 fd20:ce::254/128 fd20:ce::252/128 fd00:ec2::254/128 fd00:ec2::23/128" ] \
+      && ok "$variant: the egress gateway dials no loopback, link-local or metadata address, on each of its 8 ways out" \
       || bad "$variant: a way out of the egress gateway can dial the metadata server (uses, refused ranges): $egress_refused"
     [ "$(sel "$s" 'select(.kind == "Deployment" and .metadata.name == "atenet-egress") | .spec.template.metadata.annotations["infrared.darkshift.io/egress-settings"]')" = "$egress_sum" ] \
       && ok "$variant: the egress gateway's pod names its settings' checksum, so new settings restart it" \
       || bad "$variant: the egress gateway would keep its old settings: set infrared.darkshift.io/egress-settings to $egress_sum in components/substrate/kustomization.yaml.tmpl"
-    # gVisor: a new sandbox starts on 20261207.3 on amd64, and on 20261102.0 on
-    # arm64 until Substrate 1.1 (workspace TODO 1403), by checksum; no earlier
-    # version can be used.
+    # gVisor: a new sandbox starts on 20261207.3 (workspace TODO 1403), by
+    # checksum; no earlier version can be used.
     [ "$(sel "$s" 'select(.kind == "SandboxConfig" and .metadata.name == "gvisor-default") | .spec | .defaultVersion as $d | .versions[] | select(.name == $d)
         | .assets | to_entries[] | .key + " " + (.value.gvisor.url | split("/") | .[5]) + " " + .value.gvisor.sha256[0:12]')" \
-        = "amd64 20261207.3 726ecf696617"$'\n'"arm64 20261102.0 f702ae92ad7a" ] \
-      && [ "$(line "$s" 'select(.kind == "SandboxConfig" and .metadata.name == "gvisor-default") | .spec.versions[] | .name + "=" + .state')" = "v6=Disabled v7=Disabled v9-amd64=Enabled" ] \
-      && ok "$variant: gVisor 20261207.3 on amd64 (20261102.0 on arm64), and every earlier version disabled" \
+        = "amd64 20261207.3 726ecf696617"$'\n'"arm64 20261207.3 b5eb766639df" ] \
+      && [ "$(line "$s" 'select(.kind == "SandboxConfig" and .metadata.name == "gvisor-default") | .spec.versions[] | .name + "=" + .state')" = "v6=Disabled v7=Disabled v9=Enabled" ] \
+      && ok "$variant: gVisor 20261207.3, and every earlier version disabled" \
       || bad "$variant: gvisor-default does not start new sandboxes on the fixed gVisor alone"
     # The pull secret: copied to each namespace that pulls, and on every pod.
     if [ -n "$pull_secret" ]; then
@@ -4174,6 +4275,56 @@ for bad_url in "$argocd_url/" argocd.example.com "$argocd_url/?sso=1" "$argocd_u
   fi
 done
 
+# --- The clusters orgs own on an application controller of their own ---------
+# With ArgoCDOrgClusterMemory (the operator's INFRARED_ARGOCD_ORG_CLUSTER_MEMORY,
+# a quantity), the argocd Application adds one patch, on the vendored
+# StatefulSet argocd-application-controller alone: two replicas that know they
+# are two, each with that memory limit. The infrared Application carries the
+# setting, alone or beside the default project's; nothing else changes.
+"$work/render" -out "$work/org-clusters" -cluster demo -flavor k3s -build-registry "" -argocd-org-cluster-memory 4Gi >/dev/null
+"$work/render" -out "$work/org-clusters-both" -cluster demo -flavor k3s -build-registry "" -argocd-org-cluster-memory 4Gi \
+  -argocd-restrict-default-project >/dev/null
+org_tenancy() { yq -o json -I0 '.spec.sources[0].helm.valuesObject.tenancy' "$work/$1/$infrared_app" | jq -c -S .; }
+[ "$(d3_diff "$work/k3s" "$work/org-clusters")" = "$argocd_rel $infrared_app" ] \
+  && [ "$(org_tenancy org-clusters)" = '{"argoCD":{"orgClusterMemory":"4Gi"}}' ] \
+  && [ "$(org_tenancy org-clusters-both)" = '{"argoCD":{"orgClusterMemory":"4Gi","restrictDefaultProject":true}}' ] \
+  && ok "org-clusters: the argocd and the infrared Application alone change, and the infrared Application carries tenancy.argoCD.orgClusterMemory" \
+  || bad "org-clusters: differs from the plain k3s render in '$(d3_diff "$work/k3s" "$work/org-clusters")', or the infrared Application carries $(org_tenancy org-clusters) and $(org_tenancy org-clusters-both)"
+kubectl kustomize "$work/k3s/components/argocd" >"$work/org-clusters-base.yaml"
+# org_controllers <build>: every object but the application controller's
+# StatefulSet, then that StatefulSet as jq '.' writes it, one a line, sorted.
+org_controllers() { yq -N -o json -I0 . "$1" | jq -S -c "$2" | sort; }
+org_sts='select(.kind == "StatefulSet" and .metadata.name == "argocd-application-controller")'
+org_want="$(org_controllers "$work/org-clusters-base.yaml" "$org_sts"' | .spec.replicas = 2
+  | .spec.template.spec.containers[0].env |= map(if .name == "ARGOCD_CONTROLLER_REPLICAS" then .value = "2" else . end)
+  | .spec.template.spec.containers[0].resources = {limits: {memory: "4Gi"}, requests: {memory: "512Mi"}}')"
+if argocd_build org-clusters demo "$work/org-clusters-built.yaml"; then
+  [ -n "$org_want" ] \
+    && [ "$(org_controllers "$work/org-clusters-built.yaml" "$org_sts | .spec.template.spec.containers[0].env |= sort_by(.name)")" \
+      = "$(jq -S -c '.spec.template.spec.containers[0].env |= sort_by(.name)' <<<"$org_want")" ] \
+    && [ "$(org_controllers "$work/org-clusters-built.yaml" 'select((.kind == "StatefulSet" and .metadata.name == "argocd-application-controller") | not)')" \
+      = "$(org_controllers "$work/org-clusters-base.yaml" 'select((.kind == "StatefulSet" and .metadata.name == "argocd-application-controller") | not)')" ] \
+    && ok "org-clusters: Argo CD runs two application controllers that know they are two, with 4Gi each, and every other object is as it was" \
+    || bad "org-clusters: the built Argo CD differs in more, or less, than the controller's replicas, its ARGOCD_CONTROLLER_REPLICAS and its memory"
+else
+  bad "org-clusters: the patch does not apply: $(head -c 300 "$work/org-clusters-built.yaml.err")"
+fi
+# Beside the fence and the sign-in: one list, the fence's five, this one, the
+# sign-in's two, and all apply in one build.
+yq -p json -o json '. + {"ArgoCDOrgClusterMemory": "4Gi"}' "$work/oidc-argocd-fenced.json" >"$work/org-clusters-all.json"
+"$work/render" -out "$work/org-clusters-all" -cluster demo-of -flavor k3s -build-registry "" -data "$work/org-clusters-all.json" >/dev/null
+oca_app="$work/org-clusters-all/registry/clusters/demo-of/components/argocd.yaml"
+if [ "$(yq -o json -I0 '.spec.source.kustomize.patches | [.[0:5], .[6:8], length]' "$oca_app")" \
+    = "$(yq -o json -I0 '.spec.source.kustomize.patches | [.[0:5], .[5:7], 8]' "$of_app")" ] \
+  && argocd_build org-clusters-all demo-of "$work/org-clusters-all-built.yaml" \
+  && [ "$(yq -N -o json -I0 . "$work/org-clusters-all-built.yaml" | jq -r "$org_sts | .spec.replicas")" = 2 ] \
+  && [ "$(argocd_count "$argocd_open" "$work/org-clusters-all-built.yaml")" = 0 ] \
+  && [ "$(cm_data "$work/org-clusters-all-built.yaml" argocd-rbac-cm)" = "$argocd_rbac_want" ]; then
+  ok "org-clusters-all: beside the fence's five patches and the sign-in's two, all eight apply in one build"
+else
+  bad "org-clusters-all: the argocd Application's patches are not the fence's five, the controllers' and the sign-in's two, or do not apply: $(head -c 300 "$work/org-clusters-all-built.yaml.err" 2>/dev/null)"
+fi
+
 # --- Image pins only at the running operator's chart version (drift row 52) ---
 # The infrared Application pins Infrared's images to the rendering operator's own
 # release. While the gitops repo deploys that chart version the render is the one
@@ -5471,30 +5622,39 @@ if [ "$dashboard_uids" = "infrared-edge-zones infrared-fleet infrared-installs" 
 else
   bad "dashboards: could not read every dashboard's queries from the metrics stack's renders (uids: $dashboard_uids)"
 fi
-# With a telemetry URL and without one, the same Data otherwise (ADR 0069 T8):
-# the stack differs in the remote write (its URL shown on vmagent's own
-# series), the platform name (vmagent's label and the platform rules'
-# selectors and the store queries of their Slack text) and the
-# writes-failing rule alone. Text first, comments aside: the 50 lines that go
-# are the label, the thirteen rules' expressions (the two stale conformance
+# With a telemetry URL and without one, the same Data otherwise (ADR 0069 T8),
+# with a registry so that its alert is among the rules: the stack differs in the
+# remote write (its URL shown on vmagent's own series), the platform name
+# (vmagent's label and the platform rules' selectors, their groups' filter and
+# the store queries of their Slack text) and the writes-failing rule alone.
+# Text first, comments aside: the 63 lines that go
+# are the label, the filter of the chart's groups, of infrared-platform and of
+# infrared-kubernetes, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the five lines of InfraredModelKeyRefused's, the
-# four of InfraredDailyAuditFailed's (three and one), the seven lines of the
+# four of InfraredDailyAuditFailed's (three and one), the three of
+# InfraredApplicationsNotAtRest's (two and one), the two of
+# InfraredActorLeftBehind's, the two of InfraredGiteaCorrectionsRepeating's (one
+# and one), the three of InfraredImageNotPulled's (two and one), the seven
+# lines of the
 # copy of Grype's database's since and cost that query the store, the
 # certificates' description, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
 # expression, one of its description), the four each of its
 # KubeContainerOOMKilled and TooManyScrapeErrors (three and one), and the
 # three of its AlertmanagerFailedToSendAlerts (two and one); then the values
-# as JSON with those taken out or put back, equal.
-"$work/render" -out "$work/plane-on" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/telemetry-metrics.json" >/dev/null
-"$work/render" -out "$work/plane-off" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/stores.json" >/dev/null
+# as JSON with those taken out or put back, equal; and with the platform's own
+# name, no rule or query of the stack selects the cluster's.
+"$work/render" -out "$work/plane-on" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/telemetry-metrics.json" -registry "$zot_registry" >/dev/null
+"$work/render" -out "$work/plane-off" -cluster demo-pn -flavor k3s -build-registry "" -data "$work/stores.json" -registry "$zot_registry" >/dev/null
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 50 ] \
-  && [ "$(grep -vcE '^< +(platform: demo-pn|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 63 ] \
+  && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
-        | jq -c -S 'del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
+        | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));
+          del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
+          | .defaultRules.group.spec |= own | .extraObjects |= map(if .kind == "VMRule" then .spec.groups |= map(own) else . end)
           | .extraObjects |= map(if .kind == "VMRule" and .metadata.name == "infrared-platform"
               then .spec.groups[0].rules |= (map(select(.alert != "InfraredTelemetryWritesFailing")) | map(.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
                 | map(if .annotations then .annotations |= map_values(gsub("platform=\\\\\"demo-mac\\\\\""; "platform=\\\"demo-pn\\\"")) else . end))
@@ -5502,8 +5662,9 @@ if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] 
               then .spec.groups[0].rules |= map((.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
                 | .annotations |= map_values(gsub("platform=\\\\\"demo-mac\\\\\""; "platform=\\\"demo-pn\\\"")))
               else . end)')" = "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-off/$plane_app" | jq -c -S .)" ] \
+  && ! grep -qE 'platform=~?\\?"demo-pn' "$work/plane-on/$plane_app" \
   && [ "$(sel "$work/plane-off/$plane_app" '.spec.source.helm.valuesObject.vmagent | has("additionalRemoteWrites")')" = false ]; then
-  ok "plane-off: without a telemetry URL the stack is the one with it, but for the remote write, the platform name and the writes-failing rule"
+  ok "plane-off: without a telemetry URL the stack is the one with it, but for the remote write, the platform name and the writes-failing rule; with one, no rule takes the cluster's name for the platform's"
 else
   bad "plane-off: the stack without a telemetry URL differs from the one with it beyond the remote write, the platform name and the writes-failing rule: $(d3_diff "$work/plane-off" "$work/plane-on"); $(head -6 <<<"$plane_gone")"
 fi
@@ -5776,10 +5937,10 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         | jq -r '[.maxLabelsPerTimeseries, .["storage.maxHourlySeries"], .["storage.maxDailySeries"], ((.["vmalert.proxyURL"] | length) > 0 | tostring)] | join(" ")')" = "40 2000000 5000000 true" ] \
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
-    # Nine summaries name a label (a reconcile's controller, the four
+    # Ten summaries name a label (a reconcile's controller, the four
     # conformance alerts' template, the writes' URL, the object store's disk
-    # that is low, a late certificate's issuer, the org whose audits failed)
-    # and six descriptions
+    # that is low, a late certificate's issuer, the org whose audits failed,
+    # the kind of Gitea setting set back again and again) and six descriptions
     # (the reconcile's controller, the four conformance alerts' suite, the copy
     # of Grype's database's repository), each as vmalert reads it, the escape
     # gone. Only the copy's
@@ -5790,7 +5951,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "9 6 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "10 6 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \

@@ -1,5 +1,6 @@
 [[- $on := true ]][[ range .Disabled ]][[ if eq . "victoria-metrics-k8s-stack" ]][[ $on = false ]][[ end ]][[ end ]]
 [[- $platform := default .ClusterName .Telemetry.Platform ]]
+[[- $ownSeries := printf `{platform=~"%s|.*/.*|"}` $platform ]]
 [[- $certManager := true ]][[ range .Disabled ]][[ if eq . "cert-manager" ]][[ $certManager = false ]][[ end ]][[ end ]]
 [[- if $on -]]
 apiVersion: argoproj.io/v1alpha1
@@ -957,6 +958,20 @@ spec:
                       regex: (etcd_request_duration_seconds_bucket|apiserver_watch_events_dispatch_duration_seconds_bucket|apiserver_request_body_size_bytes_bucket|apiserver_storage_list_duration_seconds_bucket|apiserver_watch_list_duration_seconds_bucket|apiserver_watch_cache_read_wait_seconds_bucket|apiserver_watch_cache_initialization_duration_seconds_bucket|apiserver_response_sizes_bucket|apiserver_watch_events_sizes_bucket|apiserver_admission_controller_admission_duration_seconds_bucket)
 [[- end ]]
         defaultRules:
+          # An alert is about this install, and its store may hold the series
+          # of other installs too, which send their telemetry here. vmalert
+          # sends a group's params with each of its queries, and VMSingle holds
+          # every series a query reads to extra_filters, so the chart's rules,
+          # which name no platform, read this install's own. Own is this
+          # install's platform; or none, which most recorded series have; or
+          # one with a slash, the operating system and architecture on the
+          # kubelet's kubernetes_build_info (linux/amd64), which the chart's
+          # KubeVersionMismatch reads. No install's platform has a slash. The
+          # groups below carry the same filter.
+          group:
+            spec:
+              params:
+                extra_filters: ['[[ $ownSeries ]]']
           rules:
             # New series over 24h above three times the active ones. A
             # management cluster's builds and agent steps start thousands of
@@ -1616,6 +1631,33 @@ spec:
                       sourceLabels: [__name__]
                       regex: certmanager_certificate_(renewal|expiration)_timestamp_seconds|certmanager_certificate_ready_status
 [[- end ]]
+          # Whether each of Argo CD's Applications is in sync and healthy
+          # (workspace TODO 1525), which InfraredApplicationsNotAtRest reads
+          # below. Nothing else of Argo CD's is kept, and of this neither the
+          # repository's address nor what its last operation was, which would
+          # begin a new series with every sync.
+          - apiVersion: operator.victoriametrics.com/v1beta1
+            kind: VMServiceScrape
+            metadata:
+              name: argocd
+              namespace: monitoring
+            spec:
+              namespaceSelector:
+                matchNames: [argocd]
+              selector:
+                matchLabels:
+                  app.kubernetes.io/name: argocd-metrics
+              endpoints:
+                - port: metrics
+                  interval: 60s
+                  # The Application's own namespace, not Argo CD's.
+                  honorLabels: true
+                  metricRelabelConfigs:
+                    - action: keep
+                      sourceLabels: [__name__]
+                      regex: argocd_app_info
+                    - action: labeldrop
+                      regex: repo|dest_server|hydrator_status|operation|phase
           # The install's own alerts (infrared-docs-internal ADR 0069 T9): the
           # API's and the operator's metrics targets down for 10 minutes (3
           # until 2026-11-24: on saas they opened 8 Incidents in two weeks, a
@@ -1625,7 +1667,11 @@ spec:
           # down, a conformance run more than 30 minutes past its time limit or a
           # template no conformance run has passed in 36 hours, the copy of
           # Grype's database more than 36 hours old or, while it is on, none, a
-          # model key Anthropic refuses, an audit of the night that failed, a
+          # model key Anthropic refuses, an audit of the night that failed,
+          # Applications Argo CD has not brought to rest for an hour, an actor
+          # of Agent Substrate's no run is at work in, a setting of the Gitea
+          # steps user or team the operator keeps setting back,[[ if and .Stores .Registry ]] a container that waited ten
+          # minutes for an image from the install's own registry,[[ end ]] a
           # SeaweedFS server short of disk or much fuller than another[[ if $certManager ]], a
           # certificate a day past its renewal[[ end ]][[ if .Telemetry.URL ]], and a remote write of this vmagent (the plane's, or
           # VMSingle's own) refused for 15 minutes[[ end ]]. The operator writes the
@@ -1648,6 +1694,8 @@ spec:
             spec:
               groups:
                 - name: infrared-platform
+                  params:
+                    extra_filters: ['[[ $ownSeries ]]']
                   rules:
                     - alert: InfraredAPIDown
                       expr: max(up{job="infrared-api", platform="[[ $platform ]]"}) == 0 or absent(up{job="infrared-api", platform="[[ $platform ]]"})
@@ -1941,6 +1989,119 @@ spec:
                           What those audits found, or would have, reached nobody. A daily-audit run goes on past a step
                           that fails: the run's message names the step, and the step says why. The alert ends 25 hours
                           after the last failure, once a night has passed without one.
+                    # An Application that Argo CD cannot bring to rest (workspace
+                    # TODO 1525; README "An install's own alerts"). What it holds
+                    # goes on running as it was, so until this nobody was told that
+                    # a change had not arrived, or that nothing repairs a hand change
+                    # any more. The hour is counted for each Application by itself,
+                    # less five minutes for a read that fails, and all of them are
+                    # one alert: what stops one (a repository, a node pool, Argo CD
+                    # itself) mostly stops many. An org's Products, in the projects
+                    # products and org-<org>, are that org's, whose release says so.
+                    # One a person took off automatic sync waits for that person.
+                    - alert: InfraredApplicationsNotAtRest
+                      expr: |-
+                        count(count_over_time((max by (name) (
+                          argocd_app_info{job="argocd-metrics", platform="[[ $platform ]]", project!~"products|org-.+", autosync_enabled="true", sync_status!="Synced"}
+                          or argocd_app_info{job="argocd-metrics", platform="[[ $platform ]]", project!~"products|org-.+", health_status!~"Healthy|Suspended"}
+                        ))[1h:1m]) >= 55)
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "{{ `{{ $value }}` }} of this install's Applications did not get in sync and healthy in the last hour."
+                        description: >-
+                          Not at rest now, ten at most:{{ `{{ range query "sort_by_label(limitk(10, max by (name, sync_status, health_status) (argocd_app_info{job=\"argocd-metrics\", platform=\"[[ $platform ]]\", project!~\"products|org-.+\", autosync_enabled=\"true\", sync_status!=\"Synced\"} or argocd_app_info{job=\"argocd-metrics\", platform=\"[[ $platform ]]\", project!~\"products|org-.+\", health_status!~\"Healthy|Suspended\"})), \"name\")" }} {{ . | label "name" }} ({{ . | label "sync_status" }}, {{ . | label "health_status" }}){{ end }}` }}.
+                          What each holds goes on running as it was. The Application's status.conditions say why it does
+                          not sync, and status.resources which object is unhealthy.
+                    # An actor of Agent Substrate's that no run is at work in
+                    # (workspace TODO 1527; README "An install's own alerts"). A run's
+                    # steps go one after the other, so there are never more steps on
+                    # actors than runs at work. The operator lost sight of one, which
+                    # held its worker for 2.7 days before anyone looked. An hour is six
+                    # rounds of the operator's sweep, which ends such an attempt.
+                    - alert: InfraredActorLeftBehind
+                      expr: |-
+                        max(infrared_actor_pool_steps{job="infrared-operator", platform="[[ $platform ]]"})
+                        > (sum(infrared_runs{job="infrared-operator", platform="[[ $platform ]]", phase="Running"}) or vector(0))
+                      for: 1h
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "{{ `{{ $value }}` }} agent step(s) have held an actor of Agent Substrate's for an hour, and fewer runs than that are at work."
+                        description: >-
+                          The operator ends a step's attempt with its step, and its sweep, every ten minutes, one whose run
+                          has ended. An attempt that stays keeps its actor and a worker from the steps that need one, and its
+                          agent may go on spending. It is a Secret in its org's namespace with the label
+                          infrared.darkshift.io/actor-attempt and without the annotation infrared.darkshift.io/ended. The
+                          operator's log (actor-sweep) says what the sweep could not do.
+                    # A setting of the Gitea steps user or team that the operator
+                    # keeps setting back (workspace TODO 1513; README "An install's
+                    # own alerts"). It checks them in each org every 30 minutes and
+                    # sets back what someone changed, once. Setting one back on pass
+                    # after pass is a loop: Gitea answers other than what the operator
+                    # wrote, or another writer changes it again. Gitea answers none for
+                    # a team's permission, which the operator took for a change, so it
+                    # set each org's steps team back every half hour, unseen. At two
+                    # passes an hour the fourth correction, more than three in three
+                    # hours, comes an hour and a half after the first; a person's change
+                    # is one. One alert for each kind of setting, however many orgs, as
+                    # one cause sets them all back.
+                    - alert: InfraredGiteaCorrectionsRepeating
+                      expr: count by (object) (sum by (org, object) (increase(infrared_gitea_corrections_total{job="infrared-operator", platform="[[ $platform ]]"}[3h])) > 3)
+                      for: 15m
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "Infrared's operator keeps setting the Gitea {{ `{{ $labels.object }}` }} back, in {{ `{{ $value }}` }} org(s): more than 3 times in 3 hours in each."
+                        description: >-
+                          By org, ten at most:{{ `{{ range query (printf "sort_by_label(limitk(10, sum by (org) (increase(infrared_gitea_corrections_total{job=\"infrared-operator\", platform=\"[[ $platform ]]\", object=\"%s\"}[3h])) > 3), \"org\")" $labels.object) }} {{ . | label "org" }} {{ . | value }}{{ end }}` }}.
+                          Once is a person's change; again and again, the operator and Gitea disagree, or another writer
+                          changes it back. steps_user is the steps user restricted again or its password set back,
+                          steps_team the team's settings, team_member a member taken off the team or the steps user off
+                          another, team_repository a repository taken off it. The Events GiteaStepsTeamChanged and
+                          GiteaStepsUserChanged on the GitProvider gitea in ir-org-<org> say what each pass set back, and
+                          the operator's log (giteastepsuser) what it read; compare what Gitea answers for the team with
+                          what the operator writes. The alert ends once three hours hold three or fewer.
+[[- if and .Stores .Registry ]]
+                    # A container that waits for an image from the install's own
+                    # registry (README "An install's own alerts"). The install
+                    # holds the image and the credential that reads it, so the
+                    # wait is the install's, whoever's app it is. A workload
+                    # cluster's pods come by a job of their own, so no job is
+                    # named. The kubelet gives its two reasons in turns, which max
+                    # by settles. The ten minutes are each container's own, with
+                    # two more for reads that fail: several that wait a little one
+                    # after the other, as in a restore, are no alert. All that did
+                    # wait ten are one. An image from another registry is a matter
+                    # for whoever chose it. A wrong image name in an app brings
+                    # it about as well, and the description says what to do, so a
+                    # person reads it and no investigation starts.
+                    - alert: InfraredImageNotPulled
+                      expr: |-
+                        count(count_over_time((
+                          max by (cluster, namespace, pod, container) (kube_pod_container_status_waiting_reason{platform="[[ $platform ]]", reason=~"ImagePullBackOff|ErrImagePull"} == 1)
+                          and on (cluster, namespace, pod, container)
+                            kube_pod_container_info{platform="[[ $platform ]]", image_spec=~"[[ replace "." "[.]" .Registry ]]/.+"}
+                        )[12m:1m]) >= 10)
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                        infrared_investigate: "false"
+                        infrared_slack: "true"
+                      annotations:
+                        summary: "{{ `{{ $value }}` }} container(s) have waited ten minutes for an image from this install's own registry."
+                        description: >-
+                          Ten at most:{{ `{{ range query "sort_by_label(limitk(10, count_over_time((max by (cluster, namespace, pod, container) (kube_pod_container_status_waiting_reason{platform=\"[[ $platform ]]\", reason=~\"ImagePullBackOff|ErrImagePull\"} == 1) and on (cluster, namespace, pod, container) kube_pod_container_info{platform=\"[[ $platform ]]\", image_spec=~\"[[ replace "." "[.]" .Registry ]]/.+\"})[12m:1m]) >= 10), \"cluster\", \"namespace\", \"pod\")" }} {{ . | label "cluster" }}/{{ . | label "namespace" }}/{{ . | label "pod" }} ({{ . | label "container" }}){{ end }}` }}.
+                          The pod's events say what the registry answered. No credential: the install's fault. A pod takes its
+                          namespace's when it is made, so one made before the credential never gets it, and its owner makes
+                          another once it is deleted. No such image: the app names one that was never pushed, or the install
+                          lost it: look for it in the registry. No answer: look at the registry, and at the way to it from that
+                          cluster's nodes.
+                        resolved: "No container waits any more for an image from this install's own registry."
+[[- end ]]
 [[- if .MetricsAuth ]]
                     - alert: InfraredMetricsDoorDown
                       expr: max(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"}) == 0 or absent(up{job="vmauth-victoria-metrics-k8s-stack", platform="[[ $platform ]]"})
@@ -2017,6 +2178,8 @@ spec:
             spec:
               groups:
                 - name: infrared-kubernetes
+                  params:
+                    extra_filters: ['[[ $ownSeries ]]']
                   rules:
                     - alert: KubeJobFailed
                       expr: |-
@@ -5924,6 +6087,8 @@ spec:
             spec:
               groups:
                 - name: metrics-backup
+                  params:
+                    extra_filters: ['[[ $ownSeries ]]']
                   rules:
                     - alert: MetricsBackupStale
                       expr: time() - max(kube_cronjob_status_last_successful_time{namespace="monitoring", cronjob="metrics-backup"}) > 24 * 3600

@@ -2,8 +2,9 @@
 # =============================================================================
 # Before the CRDs: retire a CRD that does not serve ate.dev/v1.
 # =============================================================================
-# Agent Substrate 1.0 serves WorkerPool, SandboxConfig and CSIDriverConfig at
-# ate.dev/v1 alone. Before it they were ate.dev/v1alpha1, and the API server
+# Agent Substrate 1.0 served WorkerPool, SandboxConfig and CSIDriverConfig at
+# ate.dev/v1 alone, and 1.1 has no CSIDriverConfig: Argo CD prunes that CRD as
+# an install moves. Before 1.0 they were ate.dev/v1alpha1, and the API server
 # refuses a CRD update that drops a version its objects are stored at, so the
 # v1 CRDs cannot be applied over the old ones: upstream supports no move from
 # 0.x, only a new install.
