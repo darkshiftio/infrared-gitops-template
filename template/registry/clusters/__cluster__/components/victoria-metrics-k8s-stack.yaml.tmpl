@@ -1753,7 +1753,7 @@ spec:
                     # minutes after a run passes (workspace TODO 1442).
                     - alert: InfraredTemplateConformanceStale
                       expr: |-
-                        time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]", suite!="installs"}) > 36 * 3600
+                        time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]", suite!~"installs|install-.+"}) > 36 * 3600
                         unless on (suite) infrared_conformance_suspended{job="infrared-operator", platform="[[ $platform ]]"} == 1
                       keep_firing_for: 15m
                       labels:
@@ -1764,15 +1764,15 @@ spec:
                         summary: "No conformance run of {{ `{{ $labels.template }}` }} has passed in 36 hours."
                         description: "Suite {{ `{{ $labels.suite }}` }}. Its runs fail, are refused by the monthly cap, or are skipped while one still goes: read the suite on the Clusters page. The alert ends when a run passes."
                     - alert: InfraredInstallConformanceFailed
-                      expr: max by (suite, template) (infrared_conformance_last_result{job="infrared-operator", platform="[[ $platform ]]", suite="installs"}) == 0
+                      expr: max by (suite, template) (infrared_conformance_last_result{job="infrared-operator", platform="[[ $platform ]]", suite=~"installs|install-.+"}) == 0
                       keep_firing_for: 15m
                       labels:
                         severity: warning
                         infrared_platform: "true"
                         infrared_investigate: "false"
                       annotations:
-                        summary: "The last install conformance run of {{ `{{ $labels.template }}` }} failed: backup and restore are not proven on this version."
-                        description: "Suite {{ `{{ $labels.suite }}` }}. Read the run's steps, its window and its checks on the Clusters page; whatever step failed, the run deleted both its clusters. The alert ends when a run passes."
+                        summary: "The last install conformance run of {{ `{{ $labels.template }}` }} failed: what its suite tests is not proven on this version."
+                        description: "Suite {{ `{{ $labels.suite }}` }}. Read the run's steps, its window and its checks on the Clusters page; whatever step failed, the run deleted its clusters. The alert ends when a run passes."
                     - alert: InfraredInstallConformanceStale
                       expr: |-
                         time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job="infrared-operator", platform="[[ $platform ]]", suite="installs"}) > 60 * 3600
