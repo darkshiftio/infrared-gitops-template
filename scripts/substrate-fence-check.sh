@@ -8,7 +8,9 @@
 # patches in kustomization.yaml). This passes when each of these is refused:
 #
 #   1. from a pod in an organization's namespace (the first labelled
-#      infrared.darkshift.io/org, or the one named), which first reaches the
+#      infrared.darkshift.io/org that takes the pod, or the one named: an
+#      install may take one in a builds namespace or a zone on its nodes for
+#      tenants alone), which first reaches the
 #      Kubernetes API or, where Infrared's own fence of the namespace keeps it
 #      from that, an address outside, so its network works: a connection to the
 #      API or to the router, refused by the NetworkPolicies (it never opens);
@@ -41,8 +43,6 @@ CTX="${1:?usage: scripts/substrate-fence-check.sh <kube context> [organization n
 . "$(dirname "$0")/substrate-lib.sh"
 preflight
 
-org_ns="${2:-$(k get namespaces -l infrared.darkshift.io/org -o jsonpath='{.items[0].metadata.name}')}"
-[ -n "$org_ns" ] || die "no organization's namespace (label infrared.darkshift.io/org) on $CTX: name one"
 stamp="$(date -u +%Y%m%d-%H%M%S)"
 job="substrate-fence-check-$stamp"
 probe_pods=()
@@ -79,16 +79,14 @@ for t in api.ate-system.svc:443 atenet-router.ate-system.svc:443 atenet-router.a
 done
 exit "$rc"'
 
-# probe <namespace>: runs probe_script in a pod there; 0 when it passed.
-probe() {
-  local ns=$1 name="substrate-fence-probe-$stamp" phase=""
-  probe_pods+=("$ns/$name")
-  k apply -f - >/dev/null <<EOF
+# probe_pod <namespace>: the pod that runs probe_script there.
+probe_pod() {
+  cat <<EOF
 apiVersion: v1
 kind: Pod
 metadata:
-  name: $name
-  namespace: $ns
+  name: substrate-fence-probe-$stamp
+  namespace: $1
   labels:
     app.kubernetes.io/part-of: substrate-check
 spec:
@@ -110,6 +108,14 @@ spec:
         capabilities:
           drop: [ALL]
 EOF
+}
+
+# probe <namespace>: runs that pod; 0 when probe_script passed. A pod the
+# cluster refuses fails at once, with the cluster's reason.
+probe() {
+  local ns=$1 name="substrate-fence-probe-$stamp" phase=""
+  probe_pods+=("$ns/$name")
+  probe_pod "$ns" | k apply -f - >/dev/null || return 1
   local deadline=$((SECONDS + 180))
   while [ "$SECONDS" -lt "$deadline" ]; do
     phase="$(k -n "$ns" get pod "$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
@@ -119,6 +125,19 @@ EOF
   k -n "$ns" logs "$name" 2>/dev/null || true
   [ "$phase" = Succeeded ]
 }
+
+# The first organization's namespace that takes the pod. A dry run on the server
+# asks its admission policies and quotas, and makes nothing.
+org_ns="${2:-}"
+if [ -z "$org_ns" ]; then
+  for ns in $(k get namespaces -l infrared.darkshift.io/org -o jsonpath='{.items[*].metadata.name}'); do
+    if probe_pod "$ns" | k apply --dry-run=server -f - >/dev/null 2>&1; then
+      org_ns=$ns
+      break
+    fi
+  done
+fi
+[ -n "$org_ns" ] || die "no organization's namespace (label infrared.darkshift.io/org) takes the probe's pod on $CTX: name one"
 
 fails=0
 log "1. from the organization's namespace $org_ns"
