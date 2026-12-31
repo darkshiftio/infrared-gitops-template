@@ -994,6 +994,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
     want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning InfraredModelKeyRefused:critical"
     want_rules="$want_rules InfraredDailyAuditFailed:warning InfraredApplicationsNotAtRest:warning InfraredActorLeftBehind:warning"
+    want_rules="$want_rules InfraredGiteaCorrectionsRepeating:warning"
     own_registry=""
     if [ -n "$data_file" ]; then
       own_registry="$(jq -r 'if .Stores then .Registry // "" else "" end' "$data_file")"
@@ -1161,6 +1162,20 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       ok "$variant: an actor of Agent Substrate's that no run is at work in for an hour is an alert on platform $want_platform"
     else
       bad "$variant: the alert on an actor left behind is wrong: $actor_rule"
+    fi
+    # A setting of the Gitea steps user or team that the operator keeps
+    # setting back (workspace TODO 1513; README "An install's own alerts"): more
+    # than three in three hours in an org, for 15 minutes, one alert for each
+    # kind of setting however many orgs, on this platform alone. The
+    # description names the orgs from the same series.
+    want_gitea="count by (object) (sum by (org, object) (increase(infrared_gitea_corrections_total{job=\"infrared-operator\", platform=\"$want_platform\"}[3h])) > 3)"
+    gitea_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredGiteaCorrectionsRepeating")' <<<"$vmrule_json")"
+    if [ "$(jq -r '.expr' <<<"$gitea_rule")" = "$want_gitea" ] \
+      && jq -e '.for == "15m" and .labels == {severity: "warning", infrared_platform: "true"} and (.annotations | keys) == ["description", "summary"]' <<<"$gitea_rule" >/dev/null \
+      && jq -e --arg p "$want_platform" '.annotations.description | contains("infrared_gitea_corrections_total{job=\\\"infrared-operator\\\", platform=\\\"" + $p + "\\\", object=\\\"%s\\\"}[3h])) > 3")' <<<"$gitea_rule" >/dev/null; then
+      ok "$variant: a setting of the Gitea steps user or team that the operator keeps setting back is an alert on platform $want_platform, one for each kind of setting"
+    else
+      bad "$variant: the alert on Gitea settings set back again and again is wrong: $gitea_rule"
     fi
     # A container that waits for an image from the install's own registry
     # (README "An install's own alerts"), where the template runs one: ten of the last
@@ -5612,14 +5627,15 @@ fi
 # remote write (its URL shown on vmagent's own series), the platform name
 # (vmagent's label and the platform rules' selectors, their groups' filter and
 # the store queries of their Slack text) and the writes-failing rule alone.
-# Text first, comments aside: the 61 lines that go
+# Text first, comments aside: the 63 lines that go
 # are the label, the filter of the chart's groups, of infrared-platform and of
 # infrared-kubernetes, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the five lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
 # InfraredApplicationsNotAtRest's (two and one), the two of
-# InfraredActorLeftBehind's, the three of InfraredImageNotPulled's (two and
-# one), the seven lines of the
+# InfraredActorLeftBehind's, the two of InfraredGiteaCorrectionsRepeating's (one
+# and one), the three of InfraredImageNotPulled's (two and one), the seven
+# lines of the
 # copy of Grype's database's since and cost that query the store, the
 # certificates' description, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
@@ -5633,7 +5649,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 61 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 63 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));
@@ -5921,10 +5937,10 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         | jq -r '[.maxLabelsPerTimeseries, .["storage.maxHourlySeries"], .["storage.maxDailySeries"], ((.["vmalert.proxyURL"] | length) > 0 | tostring)] | join(" ")')" = "40 2000000 5000000 true" ] \
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
-    # Nine summaries name a label (a reconcile's controller, the four
+    # Ten summaries name a label (a reconcile's controller, the four
     # conformance alerts' template, the writes' URL, the object store's disk
-    # that is low, a late certificate's issuer, the org whose audits failed)
-    # and six descriptions
+    # that is low, a late certificate's issuer, the org whose audits failed,
+    # the kind of Gitea setting set back again and again) and six descriptions
     # (the reconcile's controller, the four conformance alerts' suite, the copy
     # of Grype's database's repository), each as vmalert reads it, the escape
     # gone. Only the copy's
@@ -5935,7 +5951,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "9 6 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "10 6 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \
