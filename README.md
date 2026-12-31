@@ -2079,6 +2079,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredApplicationsNotAtRest` | one or more of the install's own Argo CD Applications have not been in sync and healthy for 55 of the last 60 minutes, all of them in one alert: `argocd_app_info` (the scrape `argocd`) with a `sync_status` other than `Synced`, or a `health_status` other than `Healthy` or `Suspended`. Not an org's Products (the projects `products` and `org-<org>`), and not the sync of one a person took off automatic sync | warning |
 | `InfraredActorLeftBehind` | for an hour, more agent steps have held an actor of Agent Substrate's than runs are at work: the operator's `infrared_actor_pool_steps` above its `infrared_runs{phase="Running"}`; its value is how many steps | warning |
 | `InfraredGiteaCorrectionsRepeating` | the operator has set the same kind of setting of an org's Gitea steps user or team back more than 3 times in 3 hours, for 15 minutes: its `infrared_gitea_corrections_total`, by `object` (`steps_user`, `steps_team`, `team_member`, `team_repository`), one alert for each however many orgs; its value is how many orgs | warning |
+| `InfraredRunsHeld` | for an hour, runs of one of the install's own orgs have waited for something a person settles before their next agent step: the operator's `infrared_runs_held`, by `org` and `reason` (`BudgetExhausted`, `BudgetUnset`, `BillingHeld`), or, for every org at once and by `reason` alone, `LicenseRequired`; its value is how many runs. Not of an org that signed itself up | warning |
 | `InfraredImageNotPulled` | with `.Stores` and `.Registry` only, where the template runs the registry: one or more containers have waited ten of the last twelve minutes for an image from the install's own registry, on its cluster or on a workload cluster, all of them in one alert: `kube_pod_container_status_waiting_reason` with `ImagePullBackOff` or `ErrImagePull`, of a container whose `image_spec` (`kube_pod_container_info`) begins with the registry's address; its value is how many containers | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
@@ -2190,6 +2191,20 @@ since one cause sets it back in all of them, and the `description` names ten. Th
 Events `GiteaStepsTeamChanged` and `GiteaStepsUserChanged` on the GitProvider
 `gitea` in the org's namespace say what each pass set back. It ends once 3 hours
 hold 3 or fewer, an hour and a half after the loop stops.
+
+`InfraredRunsHeld` (workspace TODO 1561) is for agents that stand still while
+nothing is broken. Before each agent step the operator asks whether the org's
+monthly budget, its plan and the install's license let it start; while one does
+not, the run waits and its phase stays `Running`. Before this, an install's own
+org had spent its month and stood so for nine hours, its nightly audits and
+security reports with it, and nobody was told. An hour lets a person who watches settle
+it first. It is one alert for an org, whatever number of runs wait, and one for
+the license, which holds every org. A tenant's org is left out: its budget and
+its plan are its own admins' to settle, and its Slack hears of the budget from
+Infrared. A run that waits for a machine, a forge or another run is not counted,
+since that ends by itself. It ends within ten minutes of the last run going on.
+It carries `infrared_investigate: "false"`, since no agent can look into what
+holds every agent, and `infrared_slack: "true"`.
 
 `InfraredImageNotPulled` is for an image the install holds and a pod does not
 get. The registry inside the cluster is the install's, and so is the credential
