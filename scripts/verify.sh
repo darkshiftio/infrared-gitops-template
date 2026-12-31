@@ -994,7 +994,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
     want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning InfraredModelKeyRefused:critical"
     want_rules="$want_rules InfraredDailyAuditFailed:warning InfraredApplicationsNotAtRest:warning InfraredActorLeftBehind:warning"
-    want_rules="$want_rules InfraredGiteaCorrectionsRepeating:warning"
+    want_rules="$want_rules InfraredGiteaCorrectionsRepeating:warning InfraredRunsHeld:warning InfraredWorkflowTripped:warning"
     own_registry=""
     if [ -n "$data_file" ]; then
       own_registry="$(jq -r 'if .Stores then .Registry // "" else "" end' "$data_file")"
@@ -1178,6 +1178,30 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       ok "$variant: a setting of the Gitea steps user or team that the operator keeps setting back is an alert on platform $want_platform, one for each kind of setting"
     else
       bad "$variant: the alert on Gitea settings set back again and again is wrong: $gitea_rule"
+    fi
+    # Agents that stand still while nothing is broken (workspace TODO 1559;
+    # README "An install's own alerts"): the runs that wait for a person, by org
+    # and reason, and one for a missing license, which holds every org; and an
+    # AgentWorkflow whose circuit breaker is open, each its own. On this
+    # platform alone, across a restart of the operator, and without the orgs that
+    # signed themselves up. A person reads both, and no investigation starts.
+    held_of="last_over_time(infrared_runs_held{job=\"infrared-operator\", platform=\"$want_platform\", reason"
+    own_orgs="and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platform=\"$want_platform\", kind!=\"tenant\"}[15m])"
+    want_held="max by (org, reason) ($held_of!=\"LicenseRequired\"}[10m]))
+  $own_orgs
+or sum by (reason) (max by (org, reason) ($held_of=\"LicenseRequired\"}[10m])))"
+    want_tripped="max by (org, workflow) (last_over_time(infrared_workflow_tripped{job=\"infrared-operator\", platform=\"$want_platform\"}[10m]))
+  $own_orgs"
+    held_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredRunsHeld")' <<<"$vmrule_json")"
+    tripped_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredWorkflowTripped")' <<<"$vmrule_json")"
+    to_a_person='.labels == {severity: "warning", infrared_platform: "true", infrared_investigate: "false", infrared_slack: "true"} and (.annotations | keys) == ["description", "resolved", "summary"]'
+    if [ "$(jq -r '.expr' <<<"$held_rule")" = "$want_held" ] && [ "$(jq -r '.expr' <<<"$tripped_rule")" = "$want_tripped" ] \
+      && jq -e ".for == \"1h\" and (has(\"keep_firing_for\") | not) and $to_a_person" <<<"$held_rule" >/dev/null \
+      && jq -e '[.annotations.summary | scan("eq \\$labels\\.reason \"([A-Za-z]+)\"")[0]] == ["BudgetExhausted", "BudgetUnset", "BillingHeld"]' <<<"$held_rule" >/dev/null \
+      && jq -e "(has(\"for\") | not) and (has(\"keep_firing_for\") | not) and $to_a_person" <<<"$tripped_rule" >/dev/null; then
+      ok "$variant: runs that have waited an hour for a person, and an AgentWorkflow whose circuit breaker is open, are alerts on platform $want_platform, for the install's own orgs"
+    else
+      bad "$variant: the alert on runs that wait for a person, or on a tripped AgentWorkflow, is wrong: $held_rule $tripped_rule"
     fi
     # A container that waits for an image from the install's own registry
     # (README "An install's own alerts"), where the template runs one: ten of the last
@@ -5629,15 +5653,16 @@ fi
 # remote write (its URL shown on vmagent's own series), the platform name
 # (vmagent's label and the platform rules' selectors, their groups' filter and
 # the store queries of their Slack text) and the writes-failing rule alone.
-# Text first, comments aside: the 63 lines that go
+# Text first, comments aside: the 68 lines that go
 # are the label, the filter of the chart's groups, of infrared-platform and of
 # infrared-kubernetes, the thirteen rules' expressions (the two stale conformance
 # alerts' in two lines each), the five lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
 # InfraredApplicationsNotAtRest's (two and one), the two of
 # InfraredActorLeftBehind's, the two of InfraredGiteaCorrectionsRepeating's (one
-# and one), the three of InfraredImageNotPulled's (two and one), the seven
-# lines of the
+# and one), the three of InfraredRunsHeld's, the two of
+# InfraredWorkflowTripped's, the three of InfraredImageNotPulled's (two and
+# one), the seven lines of the
 # copy of Grype's database's since and cost that query the store, the
 # certificates' description, the six lines of
 # infrared-kubernetes's KubeJobFailed that name the platform (five of its
@@ -5651,7 +5676,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 63 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 68 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));
