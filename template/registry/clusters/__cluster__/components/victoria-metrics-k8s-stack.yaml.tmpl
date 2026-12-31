@@ -2065,6 +2065,40 @@ spec:
                           GiteaStepsUserChanged on the GitProvider gitea in ir-org-<org> say what each pass set back, and
                           the operator's log (giteastepsuser) what it read; compare what Gitea answers for the team with
                           what the operator writes. The alert ends once three hours hold three or fewer.
+                    # Runs whose next agent step waits for a person (workspace
+                    # TODO 1561; README "An install's own alerts"): the org's
+                    # monthly budget is spent or was never set, its plan is held,
+                    # or the install has no valid license. Every agent of the org
+                    # stands still then, its nightly looks among them, and each
+                    # run still reads Running, so until this nobody was told. One
+                    # alert for an org, and one for the license, which holds them
+                    # all at once. The ten minutes carry it over a restart of the
+                    # operator, which drops its series, and max over the pod that
+                    # left and the one that came. An org that signed itself up
+                    # reads it in its own Settings. No agent can look into what
+                    # holds every agent, so no investigation starts.
+                    - alert: InfraredRunsHeld
+                      expr: |-
+                        max by (org, reason) (last_over_time(infrared_runs_held{job="infrared-operator", platform="[[ $platform ]]", reason!="LicenseRequired"}[10m]))
+                          and on (org) last_over_time(infrared_org_info{job="infrared-operator", platform="[[ $platform ]]", kind!="tenant"}[15m])
+                        or sum by (reason) (max by (org, reason) (last_over_time(infrared_runs_held{job="infrared-operator", platform="[[ $platform ]]", reason="LicenseRequired"}[10m])))
+                      for: 1h
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                        infrared_investigate: "false"
+                        infrared_slack: "true"
+                      annotations:
+                        summary: >-
+                          {{ `{{ $value }} run(s){{ with $labels.org }} of the org {{ . }}{{ end }} have waited an hour for a person:
+                          {{ if eq $labels.reason "BudgetExhausted" }}the org's monthly agent budget is spent{{ else if eq $labels.reason "BudgetUnset" }}the org has no monthly agent budget{{ else if eq $labels.reason "BillingHeld" }}the org's plan is paused or canceled{{ else }}this install has no valid license{{ end }}.` }}
+                        description: >-
+                          No agent step {{ `{{ with $labels.org }}of that org{{ else }}of any org{{ end }}` }} starts until then: its nightly audits and
+                          security reports stand still too, and a run that waits reads Running. Each run's message says what
+                          it waits for and where a person settles it. A budget is raised in Settings, Models and runs, or with
+                          ir org budget set; a spent one also begins anew at 00:00 UTC on the first of the month. The runs then
+                          go on by themselves. A deployment needs no agent and is not held.
+                        resolved: "Nothing holds those runs any more: their agent steps start again."
 [[- if and .Stores .Registry ]]
                     # A container that waits for an image from the install's own
                     # registry (README "An install's own alerts"). The install
