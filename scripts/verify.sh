@@ -1032,7 +1032,9 @@ for v in "${variants[@]}"; do
     # failed last run and no pass in 60 hours. Its smaller suites, install-*,
     # have both too, with eight days for no pass, since one of them that has a
     # schedule runs weekly (workspace TODO 1526). No pass says nothing while the
-    # last run failed: that cause has its alert. Each of the four carries
+    # last run failed: that cause has its alert. These two and the run past its
+    # time go to Slack too: a run that starts by itself has nobody watching, and
+    # one past its time may hold clusters that bill. Each of the four carries
     # infrared_investigate "false": a person reads it, and no agent
     # investigates (the owner's answer to ADR 0100's question 8). Ten rules
     # carry it and no more: these, the copy of Grype's database's two, the
@@ -1053,9 +1055,11 @@ for v in "${variants[@]}"; do
           and (.annotations.summary | contains("{{ `{{ $labels.template }}` }}"))
           and (.annotations.description | contains("{{ `{{ $labels.suite }}` }}")))' <<<"$conformance_rules" >/dev/null \
       && [ "$(jq -c 'map(.keep_firing_for)' <<<"$conformance_rules")" = '[null,"15m","15m","15m"]' ] \
+      && [ "$(jq -c 'map((.labels.infrared_slack // "-") + (if .annotations.resolved then " resolved" else "" end))' <<<"$conformance_rules")" \
+        = '["true resolved","-","true resolved","true resolved"]' ] \
       && [ "$(jq '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length' <<<"$vmrule_json")" = "$([ -n "$own_registry" ] && echo 11 || echo 10)" ] \
       && [ -n "$stuck_after" ] && [ $((12 + 90 * 60 + stuck_after)) -le $((121 * 60)) ]; then
-      ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs and install-*, a failed last run of either, and no pass of installs in 60 hours or of install-* in eight days unless its last run failed, never of a suspended suite; the last three hold 15 minutes without the series; each not investigated; a series no run has written alerts nothing"
+      ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs and install-*, a failed last run of either, and no pass of installs in 60 hours or of install-* in eight days unless its last run failed, never of a suspended suite; the last three hold 15 minutes without the series; each not investigated, and all but the templates' to Slack too; a series no run has written alerts nothing"
     else
       bad "$variant: the conformance runs' alerts are wrong: $conformance_rules"
     fi

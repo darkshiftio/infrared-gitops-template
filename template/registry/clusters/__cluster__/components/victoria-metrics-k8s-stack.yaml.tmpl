@@ -1740,9 +1740,11 @@ spec:
                         severity: warning
                         infrared_platform: "true"
                         infrared_investigate: "false"
+                        infrared_slack: "true"
                       annotations:
                         summary: "A conformance run of {{ `{{ $labels.template }}` }} is more than 30 minutes past its time limit."
                         description: "Suite {{ `{{ $labels.suite }}` }}. The run may still hold a cluster that bills: read its steps and its cluster's deletion on the Clusters page. The alert ends when the run does."
+                        resolved: "That run has ended."
                     # Stale leaves out a suite that is suspended: no run of it is
                     # due, so none is late. The operator says so in
                     # infrared_conformance_suspended, and an operator from before
@@ -1770,9 +1772,11 @@ spec:
                         severity: warning
                         infrared_platform: "true"
                         infrared_investigate: "false"
+                        infrared_slack: "true"
                       annotations:
                         summary: "The last install conformance run of {{ `{{ $labels.template }}` }} failed: what its suite tests is not proven on this version."
                         description: "Suite {{ `{{ $labels.suite }}` }}. Read the run's steps, its window and its checks on the Clusters page; whatever step failed, the run deleted its clusters. The alert ends when a run passes."
+                        resolved: "An install conformance run of that suite passed."
                     - alert: InfraredInstallConformanceStale
                       expr: |-
                         (
@@ -1786,9 +1790,11 @@ spec:
                         severity: warning
                         infrared_platform: "true"
                         infrared_investigate: "false"
+                        infrared_slack: "true"
                       annotations:
                         summary: "No install conformance run of {{ `{{ $labels.template }}` }} has passed in the time its schedule gives it."
                         description: "Suite {{ `{{ $labels.suite }}` }}: 60 hours for installs, which runs every other day, and eight days for a weekly one. No run started, or it was refused by the monthly cap or skipped while one still goes: read the suite on the Clusters page. A run that failed has an alert of its own. The alert ends when a run passes."
+                        resolved: "A run of that suite has finished since: it passed, or its failure has an alert of its own."
                     # The copy of Grype's vulnerability database (workspace TODO
                     # 1117; README "An install's own alerts"): evidence Jobs and
                     # rescans import it only while it is at most 36 hours old,

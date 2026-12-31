@@ -2091,7 +2091,10 @@ never passed is never stale; a run of it that stands past its limit is still
 stuck. Each Incident's title is the alert's `summary`, and its `description`
 names the suite. Each carries `infrared_investigate: "false"`: its Incident goes
 to a person, and Infrared starts no investigation of it (the owner's answer to
-ADR 0100's question 8, as for failed template runs).
+ADR 0100's question 8, as for failed template runs). Three carry
+`infrared_slack: "true"` too: a run past its time, since it may hold clusters
+that bill, and the two on an install suite, since one with a schedule runs with
+nobody watching (workspace TODO 1526).
 
 `InfraredCertificateNotRenewed` (workspace TODO 1487) is the one warning before a
 certificate runs out: a renewal that fails breaks nothing until then, with a
@@ -2286,8 +2289,9 @@ the API's platform receiver as before. Two routes follow the receiver `none`'s:
 the first to the receiver `slack`, with `continue` and a `repeat_interval` of
 24h, the second to `infrared-platform` again, since a route that matches takes
 the alert from the root's receiver even with `continue`. The alerts on the copy
-of Grype's database, on a refused model key and on an image that is not pulled
-carry the label.
+of Grype's database, on a refused model key, on runs that wait for a person, on
+an image that is not pulled, on a conformance run past its time and on an install
+suite that failed or no longer passes carry the label.
 
 The receiver `slack` reads the webhook's URL from
 `/etc/vm/secrets/infrared-alerts-slack/url` at each message (`api_url_file`),
