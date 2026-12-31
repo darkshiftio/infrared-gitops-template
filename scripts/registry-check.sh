@@ -175,7 +175,7 @@ echo "  ok    the same digest before and after"
 
 log "3. the admin user deletes $ORG's copy, and the source is untouched"
 pfout="$(mktemp)"
-k -n registry port-forward service/zot :"${REG##*:}" >"$pfout" 2>&1 &
+kubectl --context "$CTX" -n registry port-forward service/zot :"${REG##*:}" >"$pfout" 2>&1 &
 pf=$!
 port=""
 for _ in $(seq 1 30); do

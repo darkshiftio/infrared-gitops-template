@@ -126,7 +126,7 @@ body() { printf '%s' "${1%$'\n'*}"; }
 # local port, left in $port.
 forward() {
   local out="$work/forward-$2"
-  k -n "$1" port-forward "service/$2" ":$3" >"$out" 2>&1 &
+  kubectl --context "$CTX" -n "$1" port-forward "service/$2" ":$3" >"$out" 2>&1 &
   pfs="$pfs $!"
   port=""
   for _ in $(seq 1 30); do
