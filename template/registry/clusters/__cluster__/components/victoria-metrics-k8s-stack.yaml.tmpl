@@ -2121,11 +2121,11 @@ spec:
                       annotations:
                         summary: "{{ `{{ $value }}` }} workflow(s) of the org {{ `{{ $labels.org }}` }} stopped themselves, and start no run until a person changes them."
                         description: >-
-                          Stopped:{{ `{{ range query (printf "sort_by_label(max by (workflow, reason) (last_over_time(infrared_workflow_tripped{job=\"infrared-operator\", platform=\"[[ $platform ]]\", org=\"%s\"}[10m])), \"workflow\")" $labels.org) }} {{ . | label "workflow" }} ({{ . | label "reason" }}){{ end }}` }}.
-                          TooManyRuns: it started as many runs for one Product in a day as its own limit allows
-                          (spec.limits.maxRunsPerDay). ConsecutiveFailures: its last runs all failed. Find out why first. A
-                          change to its spec sets it going again: a higher limit, or the workflow switched off and on. The runs
-                          it did not start meanwhile are not made up for.
+                          Stopped:{{ `{{ range query (printf "sort_by_label(max by (workflow, product, reason) (last_over_time(infrared_workflow_tripped{job=\"infrared-operator\", platform=\"[[ $platform ]]\", org=\"%s\"}[10m])), \"workflow\", \"product\")" $labels.org) }} {{ . | label "workflow" }}{{ with (. | label "product") }} on {{ . }}{{ end }} ({{ . | label "reason" }}){{ end }}` }}.
+                          TooManyRuns: it started as many runs for that Product in a day as its own limit allows
+                          (spec.limits.maxRunsPerDay). ConsecutiveFailures: its last runs for that Product all failed. Find out why
+                          first. A change to its spec sets it going again: a higher limit, or the workflow switched off and on. The
+                          runs it did not start meanwhile are not made up for.
                     # An Application that Argo CD cannot bring to rest (workspace
                     # TODO 1525; README "An install's own alerts"). What it holds
                     # goes on running as it was, so until this nobody was told that

@@ -1158,7 +1158,7 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       && jq -e --arg p "$want_platform" '(has("for") | not) and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true"}
           and (.annotations | keys) == ["description", "summary"]
           and (.annotations.summary | contains("of the org {{ `{{ $labels.org }}` }} stopped themselves"))
-          and (.annotations.description | contains("platform=\\\"" + $p + "\\\"") and contains("{{ . | label \"workflow\" }} ({{ . | label \"reason\" }})"))' <<<"$stopped_rule" >/dev/null; then
+          and (.annotations.description | contains("platform=\\\"" + $p + "\\\"") and contains("max by (workflow, product, reason)") and contains("{{ . | label \"workflow\" }}{{ with (. | label \"product\") }} on {{ . }}{{ end }} ({{ . | label \"reason\" }})"))' <<<"$stopped_rule" >/dev/null; then
       ok "$variant: a workflow that its circuit breaker stopped alerts on platform $want_platform, one alert for an org until its spec changes, not of an org that signed itself up"
     else
       bad "$variant: the stopped workflows' alert is wrong: $stopped_rule"
