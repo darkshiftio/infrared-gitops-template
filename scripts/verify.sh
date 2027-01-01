@@ -995,6 +995,7 @@ for v in "${variants[@]}"; do
     want_rules="$want_rules InfraredStoresDiskLow:warning InfraredStoresDisksUneven:warning InfraredCertificateNotRenewed:warning InfraredModelKeyRefused:critical"
     want_rules="$want_rules InfraredDailyAuditFailed:warning InfraredWorkflowStopped:warning InfraredApplicationsNotAtRest:warning InfraredActorLeftBehind:warning"
     want_rules="$want_rules InfraredGiteaCorrectionsRepeating:warning InfraredRunsHeld:warning"
+    want_rules="$want_rules InfraredWorkstationDegraded:warning InfraredWorkstationPlaceDegraded:warning InfraredWorkstationSaveOverdue:warning"
     own_registry=""
     if [ -n "$data_file" ]; then
       own_registry="$(jq -r 'if .Stores then .Registry // "" else "" end' "$data_file")"
@@ -1034,10 +1035,10 @@ for v in "${variants[@]}"; do
     # schedule runs weekly (workspace TODO 1526). No pass says nothing while the
     # last run failed: that cause has its alert. Each of the four carries
     # infrared_investigate "false": a person reads it, and no agent
-    # investigates (the owner's answer to ADR 0100's question 8). Ten rules
-    # carry it and no more: these, the copy of Grype's database's two, the
-    # object store's disks' two, the refused model key's and the runs' that
-    # wait for a person.
+    # investigates (the owner's answer to ADR 0100's question 8). Thirteen
+    # rules carry it and no more: these, the copy of Grype's database's two, the
+    # object store's disks' two, the refused model key's, the runs' that wait
+    # for a person, and the managed workstations' three.
     want_stuck="max by (suite, template) (infrared_conformance_run_overdue_seconds{job=\"infrared-operator\", platform=\"$want_platform\"}) > 1800"
     want_due=$'\n'"unless on (suite) infrared_conformance_suspended{job=\"infrared-operator\", platform=\"$want_platform\"} == 1"
     want_stale="time() - max by (suite, template) (infrared_conformance_last_passed_timestamp_seconds{job=\"infrared-operator\", platform=\"$want_platform\", suite!~\"installs|install-.+\"}) > 36 * 3600$want_due"
@@ -1053,7 +1054,7 @@ for v in "${variants[@]}"; do
           and (.annotations.summary | contains("{{ `{{ $labels.template }}` }}"))
           and (.annotations.description | contains("{{ `{{ $labels.suite }}` }}")))' <<<"$conformance_rules" >/dev/null \
       && [ "$(jq -c 'map(.keep_firing_for)' <<<"$conformance_rules")" = '[null,"15m","15m","15m"]' ] \
-      && [ "$(jq '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length' <<<"$vmrule_json")" = "$([ -n "$own_registry" ] && echo 11 || echo 10)" ] \
+      && [ "$(jq '[.spec.groups[0].rules[] | select(.labels | has("infrared_investigate")) | .alert] | length' <<<"$vmrule_json")" = "$([ -n "$own_registry" ] && echo 14 || echo 13)" ] \
       && [ -n "$stuck_after" ] && [ $((12 + 90 * 60 + stuck_after)) -le $((121 * 60)) ]; then
       ok "$variant: the conformance runs' alerts fire at once on the operator's series, by suite and template: a run more than $stuck_after seconds past its time limit (eks-1125-1500 by 17:01 on 2026-11-25), no pass in 36 hours but for installs and install-*, a failed last run of either, and no pass of installs in 60 hours or of install-* in eight days unless its last run failed, never of a suspended suite; the last three hold 15 minutes without the series; each not investigated; a series no run has written alerts nothing"
     else
@@ -1218,6 +1219,26 @@ or sum by (reason) (max by (org, reason) ($held_of=\"LicenseRequired\"}[10m])))"
       ok "$variant: runs that have waited an hour for a person are an alert on platform $want_platform, one for each of the install's own orgs and reason, and one for the license"
     else
       bad "$variant: the alert on runs that wait for a person is wrong: $held_rule"
+    fi
+    # Managed workstations (workspace TODO 1571; README "An install's own
+    # alerts"): one that waits for a person, by org and reason; a place of
+    # theirs that does, by reason, in place of an alert for each workstation
+    # there; and a home that was not saved in time, by org. On this platform
+    # alone, and across a restart of the operator. Each says which command names
+    # what its series does not. A person reads it, and no investigation starts.
+    stations_of="job=\"infrared-operator\", platform=\"$want_platform\""
+    want_stations="InfraredWorkstationDegraded 15m max by (org, reason) (last_over_time(infrared_managed_workstations{$stations_of, state=\"Degraded\"}[10m]))
+  unless on (reason) last_over_time(infrared_workstation_places{$stations_of, state=\"Degraded\"}[10m])
+InfraredWorkstationPlaceDegraded 30m max by (reason) (last_over_time(infrared_workstation_places{$stations_of, state=\"Degraded\"}[10m]))
+InfraredWorkstationSaveOverdue 30m max by (org) (last_over_time(infrared_workstation_save_overdue_seconds{$stations_of}[10m])) > 3600"
+    station_rules="$(jq -c '[.spec.groups[0].rules[] | select(.alert | startswith("InfraredWorkstation"))]' <<<"$vmrule_json")"
+    if [ "$(jq -r '.[] | .alert + " " + .for + " " + .expr' <<<"$station_rules")" = "$want_stations" ] \
+      && jq -e 'all(.[]; (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true", infrared_investigate: "false", infrared_slack: "true"}
+          and (.annotations | keys) == ["description", "resolved", "summary"])
+          and [.[].annotations.description | gsub("\\s+"; " ") | if contains("kubectl -n ir-org-{{ `{{ $labels.org }}` }} get workstations -o wide") then "its" elif contains("kubectl get workstationplaces -o wide") then "places" else "none" end] == ["its", "places", "its"]' <<<"$station_rules" >/dev/null; then
+      ok "$variant: managed workstations that wait for a person, a place of theirs that does, and a home that is not saved in time are alerts on platform $want_platform, one for a cause"
+    else
+      bad "$variant: the alerts on managed workstations are wrong: $station_rules"
     fi
     # A container that waits for an image from the install's own registry
     # (README "An install's own alerts"), where the template runs one: ten of the last
@@ -5669,15 +5690,16 @@ fi
 # remote write (its URL shown on vmagent's own series), the platform name
 # (vmagent's label and the platform rules' selectors, their groups' filter and
 # the store queries of their Slack text) and the writes-failing rule alone.
-# Text first, comments aside: the 71 lines that go
+# Text first, comments aside: the 75 lines that go
 # are the label, the filter of the chart's groups, of infrared-platform and of
-# infrared-kubernetes, the thirteen rules' expressions (the two stale conformance
+# infrared-kubernetes, the fifteen rules' expressions (the two stale conformance
 # alerts' in two lines and four), the five lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
 # InfraredWorkflowStopped's (two and one), the three of
 # InfraredApplicationsNotAtRest's (two and one), the two of
 # InfraredActorLeftBehind's, the two of InfraredGiteaCorrectionsRepeating's (one
-# and one), the three of InfraredRunsHeld's, the three of
+# and one), the three of InfraredRunsHeld's, the two of
+# InfraredWorkstationDegraded's, the three of
 # InfraredImageNotPulled's (two and one), the seven lines of the
 # copy of Grype's database's since and cost that query the store, the
 # certificates' description, the six lines of
@@ -5692,7 +5714,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 71 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 75 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));
@@ -5980,14 +6002,15 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         | jq -r '[.maxLabelsPerTimeseries, .["storage.maxHourlySeries"], .["storage.maxDailySeries"], ((.["vmalert.proxyURL"] | length) > 0 | tostring)] | join(" ")')" = "40 2000000 5000000 true" ] \
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
-    # Eleven summaries name a label (a reconcile's controller, the four
+    # Thirteen summaries name a label (a reconcile's controller, the four
     # conformance alerts' template, the writes' URL, the object store's disk
     # that is low, a late certificate's issuer, the org whose audits failed and
     # the one whose workflows stopped themselves, the kind of Gitea setting set
-    # back again and again) and six descriptions
+    # back again and again, the org of a managed workstation that waits for a
+    # person and of a home that is not saved) and eight descriptions
     # (the reconcile's controller, the four conformance alerts' suite, the copy
-    # of Grype's database's repository), each as vmalert reads it, the escape
-    # gone. Only the copy's
+    # of Grype's database's repository, the namespace of those two orgs), each
+    # as vmalert reads it, the escape gone. Only the copy's
     # two actions, Slack's text, hold backticks: their commands, as Slack's
     # code, with no escape left.
     [ "$(yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-platform") | .spec.groups[0].rules' "$work/vmks-plane.yaml" \
@@ -5995,7 +6018,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "11 6 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "13 8 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \

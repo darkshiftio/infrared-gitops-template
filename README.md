@@ -2080,6 +2080,9 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredActorLeftBehind` | for an hour, more agent steps have held an actor of Agent Substrate's than runs are at work: the operator's `infrared_actor_pool_steps` above its `infrared_runs{phase="Running"}`; its value is how many steps | warning |
 | `InfraredGiteaCorrectionsRepeating` | the operator has set the same kind of setting of an org's Gitea steps user or team back more than 3 times in 3 hours, for 15 minutes: its `infrared_gitea_corrections_total`, by `object` (`steps_user`, `steps_team`, `team_member`, `team_repository`), one alert for each however many orgs; its value is how many orgs | warning |
 | `InfraredRunsHeld` | for an hour, runs of one of the install's own orgs have waited for something a person settles before their next agent step: the operator's `infrared_runs_held`, by `org` and `reason` (`BudgetExhausted`, `BudgetUnset`, `BillingHeld`), or, for every org at once and by `reason` alone, `LicenseRequired`; its value is how many runs. Not of an org that signed itself up | warning |
+| `InfraredWorkstationDegraded` | for 15 minutes, managed workstations of an org have waited for a person: the operator's `infrared_managed_workstations` with the state `Degraded`, by `org` and `reason`; its value is how many. Not for a reason that a place of theirs has as well | warning |
+| `InfraredWorkstationPlaceDegraded` | for half an hour, a place for managed workstations has not answered, or has lacked something: the operator's `infrared_workstation_places` with the state `Degraded`, by `reason` (`PlaceInTrouble`, `PlaceNotReady`); its value is how many | warning |
+| `InfraredWorkstationSaveOverdue` | for half an hour, a home on a managed workstation that somebody can work at has been due to be saved for more than an hour: the operator's `infrared_workstation_save_overdue_seconds`, by `org`; its value is by how long | warning |
 | `InfraredImageNotPulled` | with `.Stores` and `.Registry` only, where the template runs the registry: one or more containers have waited ten of the last twelve minutes for an image from the install's own registry, on its cluster or on a workload cluster, all of them in one alert: `kube_pod_container_status_waiting_reason` with `ImagePullBackOff` or `ErrImagePull`, of a container whose `image_spec` (`kube_pod_container_info`) begins with the registry's address; its value is how many containers | warning |
 | `InfraredTelemetryWritesFailing` | with `.Telemetry.URL` only: a remote write of this vmagent (the plane's, or VMSingle's own) answers other than 2xx (`vmagent_remotewrite_requests_total`, by `url`) for 15 minutes | warning |
 
@@ -2205,6 +2208,19 @@ Infrared. A run that waits for a machine, a forge or another run is not counted,
 since that ends by itself. It ends within ten minutes of the last run going on.
 It carries `infrared_investigate: "false"`, since no agent can look into what
 holds every agent, and `infrared_slack: "true"`.
+
+`InfraredWorkstationDegraded`, `InfraredWorkstationPlaceDegraded` and
+`InfraredWorkstationSaveOverdue` (workspace TODO 1571) send a person to the
+records of managed workstations, which say what is wrong and what to do about it.
+An install that manages none has none of these series. One cause is one alert:
+where a place does not answer, each workstation there says so too, and only the
+place's alert fires. The operator names no workstation and no place in a series,
+since a workstation may be a person's own, so the text says which command does.
+The save's alert takes two that failed in a row, since the operator tries again
+after an hour: until one works, what somebody did since the last is on one disk
+alone. Each ends within ten minutes of its cause. They carry
+`infrared_investigate: "false"`, since no agent is to look into a desktop that
+somebody works at, and `infrared_slack: "true"`.
 
 `InfraredImageNotPulled` is for an image the install holds and a pod does not
 get. The registry inside the cluster is the install's, and so is the credential

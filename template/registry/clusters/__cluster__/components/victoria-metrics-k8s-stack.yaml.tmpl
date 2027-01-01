@@ -2125,6 +2125,77 @@ spec:
                           ir org budget set; a spent one also begins anew at 00:00 UTC on the first of the month. The runs then
                           go on by themselves. A deployment needs no agent and is not held.
                         resolved: "Nothing holds those runs any more: their agent steps start again."
+                    # Managed workstations that wait for a person (workspace TODO
+                    # 1571; README "An install's own alerts"). The record of each
+                    # says what is wrong and what a person can do about it, which
+                    # nobody reads unless they are sent there. One alert for an org
+                    # and a reason, whatever number of workstations. Where a whole
+                    # place of theirs is in trouble, each workstation there says so
+                    # too: that is one cause, and the next rule's. The ten minutes
+                    # carry it over a restart of the operator, and a hiccup is over
+                    # before the fifteen. No agent is to look into a desktop that
+                    # somebody works at, so no investigation starts from any of the
+                    # three. An install that manages none has no such series.
+                    - alert: InfraredWorkstationDegraded
+                      expr: |-
+                        max by (org, reason) (last_over_time(infrared_managed_workstations{job="infrared-operator", platform="[[ $platform ]]", state="Degraded"}[10m]))
+                          unless on (reason) last_over_time(infrared_workstation_places{job="infrared-operator", platform="[[ $platform ]]", state="Degraded"}[10m])
+                      for: 15m
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                        infrared_investigate: "false"
+                        infrared_slack: "true"
+                      annotations:
+                        summary: "{{ `{{ $value }}` }} managed workstation(s) of the org {{ `{{ $labels.org }}` }} need a person: {{ `{{ $labels.reason }}` }}."
+                        description: >-
+                          The record of each says what is wrong and what to do about it, in the column Message of
+                          kubectl -n ir-org-{{ `{{ $labels.org }}` }} get workstations -o wide. Somebody may be at work at one
+                          meanwhile: read that before you stop or change anything there by hand. Once the cause is gone, or
+                          the record asks for something else, the operator goes on by itself.
+                        resolved: "No managed workstation of that org waits for a person for that reason any more."
+                    # A place of theirs, for half an hour: an upgrade of its cluster
+                    # or a restart of its gateway is over by then.
+                    - alert: InfraredWorkstationPlaceDegraded
+                      expr: 'max by (reason) (last_over_time(infrared_workstation_places{job="infrared-operator", platform="[[ $platform ]]", state="Degraded"}[10m]))'
+                      for: 30m
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                        infrared_investigate: "false"
+                        infrared_slack: "true"
+                      annotations:
+                        summary: >-
+                          {{ `{{ $value }} place(s) for managed workstations need a person:
+                          {{ if eq $labels.reason "PlaceNotReady" }}their cluster lacks something{{ else }}their cluster, or a program on it, does not answer{{ end }}.` }}
+                        description: >-
+                          kubectl get workstationplaces -o wide says which, and why, in the column Message. While a place
+                          does not answer, the workstations there may go on, and the operator starts, stops, moves and saves
+                          none of them. One whose cluster lacks something takes no new workstation until a person has put
+                          that there. The workstations there say the same of themselves, which is no alert of its own.
+                        resolved: "No place for managed workstations needs a person for that any more."
+                    # A home whose save is late: what was done there since the last
+                    # one is on one disk alone. By itself the operator tries a save
+                    # that failed again after an hour, so this takes two in a row.
+                    # The figure leaves out the workstations nobody can work at, and
+                    # those at a place that does not answer, which the rule before
+                    # this one is for.
+                    - alert: InfraredWorkstationSaveOverdue
+                      expr: 'max by (org) (last_over_time(infrared_workstation_save_overdue_seconds{job="infrared-operator", platform="[[ $platform ]]"}[10m])) > 3600'
+                      for: 30m
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                        infrared_investigate: "false"
+                        infrared_slack: "true"
+                      annotations:
+                        summary: "A home on a managed workstation of the org {{ `{{ $labels.org }}` }} was due to be saved {{ `{{ $value | humanizeDuration }}` }} ago, and is not."
+                        description: >-
+                          Somebody can work at it, and what they did since its last save is on its one disk alone.
+                          kubectl -n ir-org-{{ `{{ $labels.org }}` }} get workstations -o wide says why its saves do not work, in
+                          the column Message, and status.managed.savedAt when each home was saved last. The operator
+                          tries again every hour.
+                        resolved: "The homes of that org are saved in time again."
 [[- if and .Stores .Registry ]]
                     # A container that waits for an image from the install's own
                     # registry (README "An install's own alerts"). The install
