@@ -1090,33 +1090,39 @@ for v in "${variants[@]}"; do
     else
       bad "$variant: the copy of Grype's database's alerts are wrong: $grype_rules"
     fi
-    # A model key Anthropic refuses (workspace TODO 1487; README "An install's
-    # own alerts"): at once, from the operator's counts of model calls and of
-    # steps. A step that succeeded since the last refusal ends it, never an
-    # answered call alone, since the operator counts the calls before the
-    # credit ran out and the refused one together. Only orgs whose key is the
-    # install's to keep: never a customer's own. No absent(), so an install
-    # whose agents have made no call alerts nothing.
-    want_key="count(
-  (
-    max by (org) (tlast_change_over_time(infrared_model_calls_total{job=\"infrared-operator\", platform=\"$want_platform\", error=~\"invalid_request_error|authentication_error|permission_error|billing_error\"}[3d]))
-    unless on (org) (
-      max by (org) (tlast_change_over_time(infrared_step_attempts_total{job=\"infrared-operator\", platform=\"$want_platform\", outcome=\"succeeded\"}[3d]))
-      >= on (org) max by (org) (tlast_change_over_time(infrared_model_calls_total{job=\"infrared-operator\", platform=\"$want_platform\", error=~\"invalid_request_error|authentication_error|permission_error|billing_error\"}[3d]))
+    # A model key Anthropic refuses (workspace TODO 1487, TODO 1576; README "An
+    # install's own alerts"): at once, by org and Secret, from the operator's
+    # counts of model calls and of steps. A step that succeeded on that same
+    # (org, secret) since the last refusal ends it, never an answered call alone
+    # nor a step on another key of the org. Only orgs whose key is the install's
+    # to keep: never a customer's own. No absent(), so an install whose agents
+    # have made no call alerts nothing.
+    want_key="(
+  max by (org, secret) (
+    tlast_change_over_time(infrared_model_calls_total{job=\"infrared-operator\", platform=\"$want_platform\", secret!=\"\", error=~\"invalid_request_error|authentication_error|permission_error|billing_error\"}[3d])
+    or tlast_change_over_time(infrared_model_calls_total{job=\"infrared-operator\", platform=\"$want_platform\", provider=\"anthropic-federated\", error=~\"invalid_request_error|authentication_error|permission_error|billing_error\"}[3d])
+  )
+  unless on (org, secret) (
+    max by (org, secret) (tlast_change_over_time(infrared_step_attempts_total{job=\"infrared-operator\", platform=\"$want_platform\", outcome=\"succeeded\"}[3d]))
+    >= on (org, secret) max by (org, secret) (
+      tlast_change_over_time(infrared_model_calls_total{job=\"infrared-operator\", platform=\"$want_platform\", secret!=\"\", error=~\"invalid_request_error|authentication_error|permission_error|billing_error\"}[3d])
+      or tlast_change_over_time(infrared_model_calls_total{job=\"infrared-operator\", platform=\"$want_platform\", provider=\"anthropic-federated\", error=~\"invalid_request_error|authentication_error|permission_error|billing_error\"}[3d])
     )
   )
-  and on (org) (
-    last_over_time(infrared_org_info{job=\"infrared-operator\", platform=\"$want_platform\", kind!=\"tenant\"}[15m])
-    or on (org) last_over_time(infrared_org_model_provider{job=\"infrared-operator\", platform=\"$want_platform\", provider=\"anthropic-federated\"}[15m])
-  )
+)
+and on (org) (
+  last_over_time(infrared_org_info{job=\"infrared-operator\", platform=\"$want_platform\", kind!=\"tenant\"}[15m])
+  or on (org) last_over_time(infrared_org_model_provider{job=\"infrared-operator\", platform=\"$want_platform\", provider=\"anthropic-federated\"}[15m])
 )"
     key_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredModelKeyRefused")' <<<"$vmrule_json")"
     if [ "$(jq -r '.expr' <<<"$key_rule")" = "$want_key" ] \
       && jq -e '(has("for") | not) and (has("keep_firing_for") | not) and .labels.severity == "critical"
           and .labels.infrared_investigate == "false" and .labels.infrared_slack == "true"
           and (.annotations | keys) == ["description", "resolved", "summary"]
-          and (.annotations.summary | contains("in {{ `{{ $value }}` }} of its orgs"))' <<<"$key_rule" >/dev/null; then
-      ok "$variant: a model key Anthropic refuses alerts at once on platform $want_platform, until a step succeeds, for the install's own orgs and its federated ones, not investigated and labelled for Slack"
+          and (.annotations.summary | contains("{{ `{{ with $labels.secret }}the model key {{ . }} of the org {{ $labels.org }}{{ else }}the federated model access of the org {{ $labels.org }}{{ end }}` }}"))
+          and (.annotations.description | contains("{{ `{{ with $labels.secret }}"))
+          and (.annotations.resolved | contains("{{ `{{ with $labels.secret }}the model key {{ . }} of the org {{ $labels.org }}{{ else }}the federated model access of the org {{ $labels.org }}{{ end }}` }}"))' <<<"$key_rule" >/dev/null; then
+      ok "$variant: a model key Anthropic refuses alerts at once by org and Secret on platform $want_platform, until a step succeeds on that key, for the install's own orgs and its federated ones, not investigated and labelled for Slack"
     else
       bad "$variant: the refused model key's alert is wrong: $key_rule"
     fi
@@ -5706,10 +5712,10 @@ fi
 # remote write (its URL shown on vmagent's own series), the platform name
 # (vmagent's label and the platform rules' selectors, their groups' filter and
 # the store queries of their Slack text) and the writes-failing rule alone.
-# Text first, comments aside: the 77 lines that go
+# Text first, comments aside: the 79 lines that go
 # are the label, the filter of the chart's groups, of infrared-platform and of
 # infrared-kubernetes, the fifteen rules' expressions (the two stale conformance
-# alerts' in two lines and four), the two of InfraredAPIMemoryHigh's, the five
+# alerts' in two lines and four), the two of InfraredAPIMemoryHigh's, the seven
 # lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
 # InfraredWorkflowStopped's (two and one), the three of
@@ -5731,7 +5737,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 77 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 79 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));
@@ -6071,15 +6077,17 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         | jq -r '[.maxLabelsPerTimeseries, .["storage.maxHourlySeries"], .["storage.maxDailySeries"], ((.["vmalert.proxyURL"] | length) > 0 | tostring)] | join(" ")')" = "40 2000000 5000000 true" ] \
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
-    # Thirteen summaries name a label (a reconcile's controller, the four
+    # Fourteen summaries name a label (a reconcile's controller, the four
     # conformance alerts' template, the writes' URL, the object store's disk
-    # that is low, a late certificate's issuer, the org whose audits failed and
+    # that is low, a late certificate's issuer, the org whose model key or
+    # federated access Anthropic refuses, the org whose audits failed and
     # the one whose workflows stopped themselves, the kind of Gitea setting set
     # back again and again, the org of a managed workstation that waits for a
-    # person and of a home that is not saved) and eight descriptions
+    # person and of a home that is not saved) and nine descriptions
     # (the reconcile's controller, the four conformance alerts' suite, the copy
-    # of Grype's database's repository, the namespace of those two orgs), each
-    # as vmalert reads it, the escape gone. Only the copy's
+    # of Grype's database's repository, the refused model key's org, the
+    # namespace of those two orgs), each as vmalert reads it, the escape gone.
+    # Only the copy's
     # two actions, Slack's text, hold backticks: their commands, as Slack's
     # code, with no escape left.
     [ "$(yq -N -o json -I0 'select(.kind == "VMRule" and .metadata.name == "infrared-platform") | .spec.groups[0].rules' "$work/vmks-plane.yaml" \
@@ -6087,7 +6095,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "13 8 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "14 9 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \

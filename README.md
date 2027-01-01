@@ -2075,7 +2075,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredStoresDiskLow` | a SeaweedFS volume server's disk has less than 15% free for 10 minutes (the kubelet's `kubelet_volume_stats_available_bytes` over `kubelet_volume_stats_capacity_bytes`, by `persistentvolumeclaim`): at 10% it takes no new file. On Google Cloud alone, where the data is a claim | warning |
 | `InfraredStoresDisksUneven` | the emptiest of them has had over 25 points more of its disk free than the fullest for 12 hours: the masters' `volume.balance` does not get through | warning |
 | `InfraredCertificateNotRenewed` | a certificate is more than a day past the day cert-manager should have renewed it (`certmanager_certificate_renewal_timestamp_seconds`, the scrape `cert-manager`), by `issuer_name`, at once. Not where cert-manager is among the disabled components | warning |
-| `InfraredModelKeyRefused` | Anthropic refused a model call of one of the install's own orgs, or of one that reaches Claude through the install's federation, and no agent step of that org has succeeded since: the operator's `infrared_model_calls_total` with the error `invalid_request_error` (a key out of credit, or over a spend limit), `authentication_error`, `permission_error` or `billing_error`, against `infrared_step_attempts_total{outcome="succeeded"}`; its value is how many orgs | critical |
+| `InfraredModelKeyRefused` | Anthropic refused a model call of one of the install's own orgs (`secret!=""`), or of one that reaches Claude through the install's federation (`provider="anthropic-federated"`), and no agent step of that org on that same `secret` has succeeded since, by `org` and `secret`, at once: the operator's `infrared_model_calls_total` with the error `invalid_request_error` (a key out of credit, or over a spend limit), `authentication_error`, `permission_error` or `billing_error`, against `infrared_step_attempts_total{outcome="succeeded"}` | critical |
 | `InfraredDailyAuditFailed` | a step of the AgentWorkflow `daily-audit` failed in the last 25 hours, by `org`, at once: the operator's `infrared_step_attempts_total` with the outcome `failed` or `dead_lettered`. Not of an org that signed itself up, and not where Anthropic refused an audit's model call, which is the alert above | warning |
 | `InfraredWorkflowStopped` | one or more AgentWorkflows of an org stopped themselves, by `org`, at once: the operator's `infrared_workflow_tripped`, which is 1 while a workflow's circuit breaker holds it, for too many runs in a day or too many failures in a row. Not of an org that signed itself up; its value is how many workflows | warning |
 | `InfraredApplicationsNotAtRest` | one or more of the install's own Argo CD Applications have not been in sync and healthy for 55 of the last 60 minutes, all of them in one alert: `argocd_app_info` (the scrape `argocd`) with a `sync_status` other than `Synced`, or a `health_status` other than `Healthy` or `Suspended`. Not an org's Products (the projects `products` and `org-<org>`), and not the sync of one a person took off automatic sync | warning |
@@ -2126,21 +2126,27 @@ Anchore's database in the last 24 hours,
 `gcp` their cost at Cloud NAT's $0.045 a GB), and `resolved`. The Incident
 reads `summary` and `description` alone; Slack reads the rest (see "Slack").
 
-`InfraredModelKeyRefused` (workspace TODO 1487) is for an account that runs out
-of credit, or a key someone revokes: every agent of the org stops at its first
-call, and before this only the stopped steps said so. It fires at once, on one
-refusal. The operator counts a step's calls when its attempt ends, so the calls
+`InfraredModelKeyRefused` (workspace TODO 1487, TODO 1576) is for an account
+that runs out of credit, or a key someone revokes: every agent on that key stops
+at its first call, and before this only the stopped steps said so. It fires at
+once, on one refusal, by `org` and `secret`, so a role's own model provider key
+(`model-provider-anthropic-<ref>`) alerts even while steps on the org's main key
+(`model-provider-anthropic`) keep succeeding; key-backed calls require
+`secret!=""`, leaving out samples from an operator before the label existed,
+while `provider="anthropic-federated"` covers federated orgs, whose `secret` is
+empty. The operator counts a step's calls when its attempt ends, so the calls
 answered before the credit ran out and the refused one arrive together: only a
-step that succeeded since ends the alert, never an answered call. It looks three
-days back, so a weekend with no agent running does not end it, and an install
-whose agents stay idle longer ends it with the key still refused. It leaves out
-an org that signed itself up and has a key of its own: its admins read that in
+step that succeeded on that same `(org, secret)` since ends the alert, never an
+answered call or a step on another key of the org. It looks three days back, so
+a weekend with no agent running does not end it, and an install whose agents
+stay idle longer ends it with the key still refused. It leaves out an org that
+signed itself up (`kind="tenant"`, unless federated): its admins read that in
 Settings, Model provider. Three things it does not see: a key that only reached
 its rate limit or its usage tier's monthly cap (429), a federated token
-Anthropic would not give (the step fails before any call), and an org on the
-install's included runs, which the operator's series do not tell from one with
-its own key. It carries `infrared_investigate: "false"`, since no agent can
-investigate without a key, and `infrared_slack: "true"`.
+Anthropic would not give (the step fails before any call), and a self-service
+org on the install's included runs (`kind="tenant"`). It carries
+`infrared_investigate: "false"`, since no agent can investigate without a key,
+and `infrared_slack: "true"`.
 
 `InfraredDailyAuditFailed` (workspace TODO 1487) is for a look that did not
 happen. The three steps of a `daily-audit` run stand on their own, so the run
