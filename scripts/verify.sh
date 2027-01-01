@@ -413,6 +413,7 @@
 # =============================================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."
+root="$(pwd)"
 
 for tool in go kubectl kubeconform yq; do
   command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; exit 1; }
@@ -5601,14 +5602,23 @@ fi
 # and every series name their queries hold.
 fleet_names="$work/fleet-names.txt"
 tele_stack="$work/telemetry-metrics/registry/clusters/demo-te/components/victoria-metrics-k8s-stack.yaml"
+plane_rules="$(sel "$tele_stack" '.spec.source.helm.valuesObject.vmagent.additionalRemoteWrites[0].inlineUrlRelabelConfig | tojson')"
+plane_re() { jq -r --argjson i "$1" '.[$i].regex | if type == "array" then join("|") else . end' <<<"$plane_rules"; }
+plane_family() { plane_re "$1" | sed -E 's/^[^;]*;//'; }
+plane_infrared="$(plane_re 0)|$(plane_family 1)"
+plane_up="$(plane_re 2)"
+plane_vmagent="$(plane_family 3)"
+plane_container="$(plane_re 4 | sed -E 's/;.*$//')"
 dashboards() { sel "$1" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "ConfigMap" and .metadata.labels.grafana_dashboard == "1") | .data[]'; }
 dashboard_uids="$({ dashboards "$tele_stack"; dashboards "$work/gateway/registry/clusters/demo-gw/components/victoria-metrics-k8s-stack.yaml"; } | jq -r '.uid' | sort -u | tr '\n' ' ' | sed 's/ $//')"
 if [ "$dashboard_uids" = "infrared-edge-zones infrared-fleet infrared-installs" ] \
   && { dashboards "$tele_stack"; dashboards "$work/gateway/registry/clusters/demo-gw/components/victoria-metrics-k8s-stack.yaml"; } \
-    | jq -r '.panels[].targets[]?.expr' | grep -oE '[a-zA-Z_:][a-zA-Z0-9_:]*' | sort -u >"$fleet_names" \
+    | jq -r '[.. | objects | select(has("expr")) | .expr | strings] | .[] | gsub("[\\n\\t]"; " ")' \
+    | { grep -oE '(^|[^a-zA-Z0-9_:$])[a-zA-Z_:][a-zA-Z0-9_:]*[[:space:]]*[{[]' || true; } \
+    | sed -E 's/^[^a-zA-Z_:]//; s/[[:space:]]*[{[]$//' | LC_ALL=C sort -u >"$fleet_names" \
   && grep -qx infrared_step_cost_usd_total "$fleet_names" && grep -qx workqueue_depth "$fleet_names" \
   && grep -qx vmagent_remotewrite_requests_total "$fleet_names" && grep -qx infrared_model_calls_total "$fleet_names" \
-  && grep -qx infrared_install_info "$fleet_names"; then
+  && grep -qx infrared_install_info "$fleet_names" && ! grep -qx infrared_zone "$fleet_names"; then
   ok "dashboards: three, $dashboard_uids, and their queries read"
   missing=""
   while read -r name; do
@@ -5626,13 +5636,6 @@ if [ "$dashboard_uids" = "infrared-edge-zones infrared-fleet infrared-installs" 
   # The stack's own write to the plane (ADR 0069 T8) keeps the same list, by
   # job: its rules mark a series to keep, then keep the marked alone. Each
   # family's regex is the rule's, after the job's part.
-  plane_rules="$(sel "$tele_stack" '.spec.source.helm.valuesObject.vmagent.additionalRemoteWrites[0].inlineUrlRelabelConfig | tojson')"
-  plane_re() { jq -r --argjson i "$1" '.[$i].regex' <<<"$plane_rules"; }
-  plane_family() { plane_re "$1" | sed -E 's/^[^;]*;//'; }
-  plane_infrared="$(plane_re 0)|$(plane_family 1)"
-  plane_up="$(plane_re 2)"
-  plane_vmagent="$(plane_family 3)"
-  plane_container="$(plane_re 4 | sed -E 's/;.*$//')"
   missing=""
   while read -r name; do
     case "$name" in
@@ -5740,6 +5743,58 @@ if [ -z "$trimmed" ]; then
   ok "telemetry: the keep lists drop the operator's workqueue, client and runtime families and vmagent's flags and HTTP series, and keep Infrared's own"
 else
   bad "telemetry: the keep lists are wrong for:$trimmed"
+fi
+tele_infrared_list="$work/telemetry-infrared-series.txt"
+plane_infrared_list="$work/plane-infrared-series.txt"
+sel "$tele_scrape" '.scrape_configs[] | select(.job_name == "infrared") | .metric_relabel_configs[]
+  | select(.action == "keep" and .source_labels[0] == "__name__") | .regex
+  | ((select(tag == "!!seq") | .[]), (select(tag == "!!str"))) | select(test("^infrared_"))' >"$tele_infrared_list"
+jq -r '.[0].regex | if type == "array" then .[] else . end' <<<"$plane_rules" >"$plane_infrared_list"
+if [ -s "$tele_infrared_list" ] \
+  && cmp -s "$tele_infrared_list" "$plane_infrared_list" \
+  && [ "$(LC_ALL=C sort -u "$tele_infrared_list")" = "$(cat "$tele_infrared_list")" ] \
+  && jq -Rse 'split("\n") | map(select(length > 0)) | length > 0 and all(test("^infrared_[a-z0-9_]+(_\\(bucket\\|count\\|sum\\))?$"))' "$tele_infrared_list" >/dev/null \
+  && ! kept "$infrared_keep" "infrared_unlisted_total" \
+  && ! kept "$plane_infrared" "infrared_unlisted_total"; then
+  ok "telemetry: both vmagent keep lists name the same $(wc -l <"$tele_infrared_list" | tr -d ' ') sorted infrared_* series, with no wildcard, and drop unlisted infrared_* series"
+else
+  bad "telemetry: vmagent.yaml and victoria-metrics-k8s-stack.yaml disagree on infrared_* series, are unsorted, or keep a wildcard"
+fi
+# Cross-repo parity with infrared-docs's telemetry page (workspace TODO 1562):
+# every backticked infrared_* series in column 1 of "## What is sent" must
+# match the template's named infrared_* families, and 0.2's copy too when it
+# sits beside it. Skipped when infrared-docs is not checked out (CI, bin/gate).
+TELEMETRY_DOC="${TELEMETRY_DOC:-$root/../infrared-docs/docs/operate/telemetry.md}"
+telemetry_doc_series() {
+  awk '
+    /^## What is sent$/ { inside = 1; next }
+    inside && /^## / { exit }
+    inside && /^\|/ {
+      split($0, cols, "|")
+      print cols[2]
+    }
+  ' "$1" | { grep -oE '`infrared_[a-z0-9_]+`' || true; } | tr -d '`' | LC_ALL=C sort -u
+}
+check_telemetry_doc() {
+  local doc="$1" label="$2" doc_list="$work/telemetry-doc-series.txt" only_tmpl only_doc
+  telemetry_doc_series "$doc" >"$doc_list"
+  only_tmpl="$(LC_ALL=C comm -23 "$work/template-infrared-families.txt" "$doc_list" | tr '\n' ' ' | sed 's/ $//')"
+  only_doc="$(LC_ALL=C comm -13 "$work/template-infrared-families.txt" "$doc_list" | tr '\n' ' ' | sed 's/ $//')"
+  if [ -s "$doc_list" ] && [ -z "$only_tmpl" ] && [ -z "$only_doc" ]; then
+    ok "telemetry: $label names the exact $(wc -l <"$work/template-infrared-families.txt" | tr -d ' ') infrared_* series in the keep lists"
+  else
+    bad "telemetry: $label and the keep lists disagree (only in template: ${only_tmpl:-none}; only on page: ${only_doc:-none})"
+  fi
+}
+sed -E 's/_[(]bucket[|]count[|]sum[)]$//' "$tele_infrared_list" | LC_ALL=C sort -u >"$work/template-infrared-families.txt"
+if [ -f "$TELEMETRY_DOC" ]; then
+  check_telemetry_doc "$TELEMETRY_DOC" "$TELEMETRY_DOC"
+  tele_v02_doc="$(dirname "$TELEMETRY_DOC")/../../versioned_docs/version-0.2/operate/telemetry.md"
+  if [ -f "$tele_v02_doc" ]; then
+    check_telemetry_doc "$tele_v02_doc" "$tele_v02_doc"
+  fi
+else
+  echo "skip: $TELEMETRY_DOC is not checked out; the telemetry page is not compared"
 fi
 
 # --- a build registry that is not ECR ---------------------------------------------
