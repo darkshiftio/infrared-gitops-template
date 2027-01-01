@@ -2061,7 +2061,8 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | Alert | When | Severity |
 |---|---|---|
 | `InfraredAPIDown` | `up` of the job `infrared-api` (the scrape `infrared-metrics`) is 0 or absent for 10 minutes, past a release's rolling restart | critical |
-| `InfraredOperatorDown` | the same for the job `infrared-operator` | critical |
+| `InfraredAPIMemoryHigh` | the API's memory (the kubelet's `container_memory_working_set_bytes` of the container `api`) came over 80% of its limit at any moment of the last five minutes, and for an hour after the last such moment | warning |
+| `InfraredOperatorDown` | the same as `InfraredAPIDown`, for the job `infrared-operator` | critical |
 | `InfraredOperatorReconcileErrors` | the operator's `controller_runtime_reconcile_total{result="error"}` has grown in every 20 minutes of an hour, by controller: one object that keeps failing, which is tried again every 16 minutes and 40 seconds at the longest, is enough (workspace TODO 1348) | warning |
 | `InfraredMetricsStoreDown` | `up` of this install's VMSingle's own scrape (the job `vmsingle-victoria-metrics-k8s-stack`, alone: another VMSingle beside it, such as the home's telemetry store, alerts on its own) is 0 or absent for 3 minutes | critical |
 | `InfraredConformanceRunStuck` | a conformance run still going (Pending, Running or Deleting) is more than 30 minutes past its suite's time limit, counted from its start: the operator's `infrared_conformance_run_overdue_seconds` over 1800, by `suite` and `template`, at once | warning |
@@ -2191,6 +2192,15 @@ since one cause sets it back in all of them, and the `description` names ten. Th
 Events `GiteaStepsTeamChanged` and `GiteaStepsUserChanged` on the GitProvider
 `gitea` in the org's namespace say what each pass set back. It ends once 3 hours
 hold 3 or fewer, an hour and a half after the loop stops.
+
+`InfraredAPIMemoryHigh` (workspace TODO 1545) is for the API on its way to its
+memory limit, where Kubernetes kills it and every open page, agent step and
+webhook waits about half a minute for the next one. One browser with Overview
+open took one install's to 85% on 2026-12-31 for seconds at a time, which an
+average hides, so the highest point of five minutes counts. Over the two weeks
+before the fix it would have opened eight Incidents, one for each such day or
+evening. An agent investigates it: what the API allocates and which operations
+ask for it are in the metrics the description names.
 
 `InfraredRunsHeld` (workspace TODO 1561) is for agents that stand still while
 nothing is broken. Before each agent step the operator asks whether the org's
