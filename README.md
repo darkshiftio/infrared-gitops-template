@@ -2063,6 +2063,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 |---|---|---|
 | `InfraredAPIDown` | `up` of the job `infrared-api` (the scrape `infrared-metrics`) is 0 or absent for 10 minutes, past a release's rolling restart | critical |
 | `InfraredAPIMemoryHigh` | the API's memory (the kubelet's `container_memory_working_set_bytes` of the container `api`) came over 80% of its limit at any moment of the last five minutes, and for an hour after the last such moment | warning |
+| `InfraredAPIForgeErrors` | the API has answered 502 to an operation that reads or writes the forge (the org's issues and their comments, its repositories, and the gitops files of its teams and offices) in every five minutes of 15: the API's `infrared_api_requests_total{status="502"}`, by `op` | warning |
 | `InfraredOperatorDown` | the same as `InfraredAPIDown`, for the job `infrared-operator` | critical |
 | `InfraredOperatorReconcileErrors` | the operator's `controller_runtime_reconcile_total{result="error"}` has grown in every 20 minutes of an hour, by controller: one object that keeps failing, which is tried again every 16 minutes and 40 seconds at the longest, is enough (workspace TODO 1348) | warning |
 | `InfraredMetricsStoreDown` | `up` of this install's VMSingle's own scrape (the job `vmsingle-victoria-metrics-k8s-stack`, alone: another VMSingle beside it, such as the home's telemetry store, alerts on its own) is 0 or absent for 3 minutes | critical |
@@ -2214,6 +2215,24 @@ average hides, so the highest point of five minutes counts. Over the two weeks
 before the fix it would have opened eight Incidents, one for each such day or
 evening. An agent investigates it: what the API allocates and which operations
 ask for it are in the metrics the description names.
+
+`InfraredAPIForgeErrors` (workspace TODO 1578) is for a forge that answers in a
+way the API does not understand, which the API passes on as a 502 with the
+forge's status and message in the problem's detail. Gitea 28.5.0 refuses the
+issues of a repository whose issues are off with a 403, where 1.27.3 answered a
+404, and from the upgrade on one install's list of a Product's issues failed
+every half minute, with nothing to say so. It counts the 32 operations that read
+or write the forge, named in the rule: the org's issues and their comments, its
+repositories, and the gitops files of its teams' context and of its people's
+offices and libraries. A 502 elsewhere answers something else, such as the
+metrics store, the object store or a query that does not parse, so an operation
+infrared-api adds on the forge joins the list here. One 502 is a blip; a 502 in
+every five minutes of 15 is a page that keeps asking, and each operation is an
+alert of its own. Over the 30 days before it, it would have opened one Incident
+on the two planes, for that list, and no other. It ends five minutes after the
+last 502. An agent investigates it: infrared-ui's access log names the paths
+that answered 502, and the same request's problem detail names the repository
+and what the forge said.
 
 `InfraredRunsHeld` (workspace TODO 1561) is for agents that stand still while
 nothing is broken. Before each agent step the operator asks whether the org's
