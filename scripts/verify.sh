@@ -988,7 +988,7 @@ for v in "${variants[@]}"; do
       bad "$variant: a rule group reads more than this install's own series ($want_own): $own_json $(grep -rl 'kind: VMRule$' "$out" | tr '\n' ' ')"
     fi
     vmrule_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"VMRule\" and .metadata.name == \"infrared-platform\") | tojson")"
-    want_rules="InfraredAPIDown:critical InfraredOperatorDown:critical InfraredOperatorReconcileErrors:warning InfraredMetricsStoreDown:critical"
+    want_rules="InfraredAPIDown:critical InfraredAPIMemoryHigh:warning InfraredOperatorDown:critical InfraredOperatorReconcileErrors:warning InfraredMetricsStoreDown:critical"
     want_rules="$want_rules InfraredConformanceRunStuck:warning InfraredTemplateConformanceStale:warning"
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
@@ -1199,6 +1199,19 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       ok "$variant: a setting of the Gitea steps user or team that the operator keeps setting back is an alert on platform $want_platform, one for each kind of setting"
     else
       bad "$variant: the alert on Gitea settings set back again and again is wrong: $gitea_rule"
+    fi
+    # The API near its memory limit (workspace TODO 1545; README "An install's
+    # own alerts"): the highest point of five minutes, over four fifths of the
+    # limit, at once, and one alert for an evening of such moments.
+    want_memory="max(max_over_time(container_memory_working_set_bytes{namespace=\"infrared\", container=\"api\", platform=\"$want_platform\"}[5m]))
+/ max(kube_pod_container_resource_limits{job=\"kube-state-metrics\", namespace=\"infrared\", container=\"api\", resource=\"memory\", platform=\"$want_platform\"}) > 0.8"
+    memory_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredAPIMemoryHigh")' <<<"$vmrule_json")"
+    if [ "$(jq -r '.expr' <<<"$memory_rule")" = "$want_memory" ] \
+      && jq -e '(has("for") | not) and .keep_firing_for == "1h" and .labels == {severity: "warning", infrared_platform: "true"}
+          and (.annotations.summary | contains("{{ `{{ $value | humanizePercentage }}` }}"))' <<<"$memory_rule" >/dev/null; then
+      ok "$variant: the API over four fifths of its memory limit is an alert on platform $want_platform, at once and for an hour after"
+    else
+      bad "$variant: the alert on the API's memory is wrong: $memory_rule"
     fi
     # Agents that stand still while nothing is broken (workspace TODO 1561;
     # README "An install's own alerts"): the runs that wait for a person, by org
@@ -5669,10 +5682,11 @@ fi
 # remote write (its URL shown on vmagent's own series), the platform name
 # (vmagent's label and the platform rules' selectors, their groups' filter and
 # the store queries of their Slack text) and the writes-failing rule alone.
-# Text first, comments aside: the 71 lines that go
+# Text first, comments aside: the 73 lines that go
 # are the label, the filter of the chart's groups, of infrared-platform and of
 # infrared-kubernetes, the thirteen rules' expressions (the two stale conformance
-# alerts' in two lines and four), the five lines of InfraredModelKeyRefused's, the
+# alerts' in two lines and four), the two of InfraredAPIMemoryHigh's, the five
+# lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
 # InfraredWorkflowStopped's (two and one), the three of
 # InfraredApplicationsNotAtRest's (two and one), the two of
@@ -5692,7 +5706,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 71 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 73 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));

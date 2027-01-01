@@ -1705,6 +1705,32 @@ spec:
                         infrared_platform: "true"
                       annotations:
                         summary: Infrared's API has not answered its metrics scrape for 10 minutes.
+                    # The API near its memory limit (workspace TODO 1545). At the
+                    # limit Kubernetes kills it, and whatever asks it waits until
+                    # it is back, about half a minute. One browser with Overview
+                    # open took one install's to 85% on 2026-12-31, for seconds at
+                    # a time and for three quarters of an hour, and nobody was
+                    # told. An average hides such a spike, so the highest point of
+                    # five minutes counts. It holds on for an hour after the last,
+                    # so an evening of them is one alert.
+                    - alert: InfraredAPIMemoryHigh
+                      expr: |-
+                        max(max_over_time(container_memory_working_set_bytes{namespace="[[ .InfraredNamespace ]]", container="api", platform="[[ $platform ]]"}[5m]))
+                        / max(kube_pod_container_resource_limits{job="kube-state-metrics", namespace="[[ .InfraredNamespace ]]", container="api", resource="memory", platform="[[ $platform ]]"}) > 0.8
+                      keep_firing_for: 1h
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "Infrared's API came to {{ `{{ $value | humanizePercentage }}` }} of its memory limit."
+                        description: >-
+                          At the limit Kubernetes kills it, and whatever asks it waits about half a minute until it is back.
+                          Most of what it holds is what its requests build:
+                          rate(go_memstats_alloc_bytes_total{job="infrared-api"}[5m]) says how much, and
+                          sum by (op) (rate(infrared_api_request_duration_seconds_sum{job="infrared-api"}[5m])) which
+                          operations are at work. A read that lists an org's runs or Releases and is asked again and again is
+                          the first to look at: it shares the records instead of copying them, or is asked less often. A
+                          higher limit only puts off the next one. The alert ends an hour after the last such moment.
                     - alert: InfraredOperatorDown
                       expr: max(up{job="infrared-operator", platform="[[ $platform ]]"}) == 0 or absent(up{job="infrared-operator", platform="[[ $platform ]]"})
                       for: 10m
