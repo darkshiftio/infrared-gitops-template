@@ -187,7 +187,81 @@ spec:
               queues: 1
               inlineUrlRelabelConfig:
                 - sourceLabels: [__name__]
-                  regex: infrared_.*
+                  regex:
+                    - infrared_actor_pool_steps
+                    - infrared_actor_pool_workers
+                    - infrared_agentvm_cpu_seconds_(bucket|count|sum)
+                    - infrared_agentvm_peak_memory_bytes_(bucket|count|sum)
+                    - infrared_agentvm_phase
+                    - infrared_api_agent_groups_unreadable
+                    - infrared_api_ask_cost_usd_total
+                    - infrared_api_ask_questions_total
+                    - infrared_api_ask_tokens_total
+                    - infrared_api_client_address_unproven_total
+                    - infrared_api_edge_proof_armed
+                    - infrared_api_evidence_cache_total
+                    - infrared_api_github_events_refused_total
+                    - infrared_api_list_reads_total
+                    - infrared_api_registry_requests_total
+                    - infrared_api_request_duration_seconds_(bucket|count|sum)
+                    - infrared_api_requests_total
+                    - infrared_api_response_bytes_total
+                    - infrared_approved_without_review_total
+                    - infrared_builds
+                    - infrared_cloud_accounts
+                    - infrared_conformance_last_passed_timestamp_seconds
+                    - infrared_conformance_last_result
+                    - infrared_conformance_phase_seconds
+                    - infrared_conformance_projected_window_seconds
+                    - infrared_conformance_run_overdue_seconds
+                    - infrared_conformance_suspended
+                    - infrared_deployments
+                    - infrared_gitea_corrections_total
+                    - infrared_humans_total
+                    - infrared_incidents_open
+                    - infrared_install_info
+                    - infrared_installation_created_timestamp_seconds
+                    - infrared_installation_ready
+                    - infrared_lease_lost_total
+                    - infrared_model_call_seconds_total
+                    - infrared_model_calls_total
+                    - infrared_org_environments
+                    - infrared_org_info
+                    - infrared_org_model_provider
+                    - infrared_org_products
+                    - infrared_orgs_total
+                    - infrared_products_total
+                    - infrared_releases
+                    - infrared_run_touches_total
+                    - infrared_runs
+                    - infrared_runs_active
+                    - infrared_runs_ended_total
+                    - infrared_runs_held
+                    - infrared_security_evidence_grype_copy_enabled
+                    - infrared_security_evidence_grype_db_built_timestamp_seconds
+                    - infrared_security_evidence_grype_db_fallbacks_total
+                    - infrared_session_commits_total
+                    - infrared_session_cost_usd_total
+                    - infrared_session_edits_total
+                    - infrared_session_pull_requests_total
+                    - infrared_session_pushes_total
+                    - infrared_session_seconds_total
+                    - infrared_session_tokens_total
+                    - infrared_session_tool_calls_total
+                    - infrared_session_turns_total
+                    - infrared_sessions_active
+                    - infrared_sessions_total
+                    - infrared_step_agent_oom_killed_total
+                    - infrared_step_attempts_total
+                    - infrared_step_cost_usd_total
+                    - infrared_step_duration_seconds_(bucket|count|sum)
+                    - infrared_step_tokens_total
+                    - infrared_telemetry_registrations_evicted_total
+                    - infrared_telemetry_registrations_pruned_total
+                    - infrared_telemetry_registrations_refused_total
+                    - infrared_telemetry_writes_total
+                    - infrared_users
+                    - infrared_workflow_tripped
                   targetLabel: __tmp_plane
                   replacement: keep
                 - sourceLabels: [job, __name__]
@@ -1705,6 +1779,32 @@ spec:
                         infrared_platform: "true"
                       annotations:
                         summary: Infrared's API has not answered its metrics scrape for 10 minutes.
+                    # The API near its memory limit (workspace TODO 1545). At the
+                    # limit Kubernetes kills it, and whatever asks it waits until
+                    # it is back, about half a minute. One browser with Overview
+                    # open took one install's to 85% on 2026-12-31, for seconds at
+                    # a time and for three quarters of an hour, and nobody was
+                    # told. An average hides such a spike, so the highest point of
+                    # five minutes counts. It holds on for an hour after the last,
+                    # so an evening of them is one alert.
+                    - alert: InfraredAPIMemoryHigh
+                      expr: |-
+                        max(max_over_time(container_memory_working_set_bytes{namespace="[[ .InfraredNamespace ]]", container="api", platform="[[ $platform ]]"}[5m]))
+                        / max(kube_pod_container_resource_limits{job="kube-state-metrics", namespace="[[ .InfraredNamespace ]]", container="api", resource="memory", platform="[[ $platform ]]"}) > 0.8
+                      keep_firing_for: 1h
+                      labels:
+                        severity: warning
+                        infrared_platform: "true"
+                      annotations:
+                        summary: "Infrared's API came to {{ `{{ $value | humanizePercentage }}` }} of its memory limit."
+                        description: >-
+                          At the limit Kubernetes kills it, and whatever asks it waits about half a minute until it is back.
+                          Most of what it holds is what its requests build:
+                          rate(go_memstats_alloc_bytes_total{job="infrared-api"}[5m]) says how much, and
+                          sum by (op) (rate(infrared_api_request_duration_seconds_sum{job="infrared-api"}[5m])) which
+                          operations are at work. A read that lists an org's runs or Releases and is asked again and again is
+                          the first to look at: it shares the records instead of copying them, or is asked less often. A
+                          higher limit only puts off the next one. The alert ends an hour after the last such moment.
                     - alert: InfraredOperatorDown
                       expr: max(up{job="infrared-operator", platform="[[ $platform ]]"}) == 0 or absent(up{job="infrared-operator", platform="[[ $platform ]]"})
                       for: 10m
