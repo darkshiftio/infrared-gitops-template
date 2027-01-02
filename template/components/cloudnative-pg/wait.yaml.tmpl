@@ -1,4 +1,4 @@
-[[- if and .Stores .Backup.Bucket .PostgresArchive.Enabled -]]
+[[- if and .Stores (not .ObjectStore.Provider) .Backup.Bucket .PostgresArchive.Enabled -]]
 # =============================================================================
 # Before the plugin: cert-manager's webhook, which admits its certificates.
 # =============================================================================
@@ -132,9 +132,12 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
-[[- else if and .Stores .Backup.Bucket -]]
+[[- else if and .Stores (not .ObjectStore.Provider) .Backup.Bucket -]]
 # No WAL archive (spec.backup.postgres.archive, off by default), so the plugin
 # and its wait are not here.
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # Backups are off (INFRARED_BACKUP), so the plugin and its wait are not here.
 [[- end ]]

@@ -1,4 +1,4 @@
-[[- if .Stores -]]
+[[- if and .Stores (not .ObjectStore.Provider) -]]
 # The platform's one Postgres (the `postgres` Application, wave 17), in the
 # namespace stores: the roles' Secrets and the wait (prepare.yaml), the
 # CloudNativePG Cluster, and a role and a database for each consumer (with
@@ -21,6 +21,9 @@ resources:
 [[- if .NetworkPolicies ]]
   - fence.yaml
 [[- end ]]
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The platform's own stores are off (INFRARED_STORES), so this component holds
 # no objects and no Application points at it.

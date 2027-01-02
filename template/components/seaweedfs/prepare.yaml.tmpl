@@ -1,9 +1,9 @@
-[[- $restore := and .Stores .Backup.Bucket .Restore.Point -]]
+[[- $restore := and .Stores (not .ObjectStore.Provider) .Backup.Bucket .Restore.Point -]]
 [[- $certManager := true ]][[ range .Disabled ]][[ if eq . "cert-manager" ]][[ $certManager = false ]][[ end ]][[ end -]]
 [[- $mtls := and .StoresSecurity $certManager -]]
-[[- $media := and .Stores .MediaStore -]]
-[[- $substrate := and .Stores .SubstrateCapable .Registry -]]
-[[- if .Stores -]]
+[[- $media := and .Stores (not .ObjectStore.Provider) .MediaStore -]]
+[[- $substrate := and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry -]]
+[[- if and .Stores (not .ObjectStore.Provider) -]]
 # =============================================================================
 # Before SeaweedFS: its S3 keys, and the Postgres that holds its filer metadata.
 # =============================================================================
@@ -376,6 +376,9 @@ spec:
         - name: tmp
           emptyDir: {}
 [[- end ]]
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The platform's own stores are off (INFRARED_STORES): nothing to prepare.
 [[- end ]]

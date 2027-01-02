@@ -1,5 +1,5 @@
 [[- $cnpg := true ]][[ range .Disabled ]][[ if eq . "cloudnative-pg" ]][[ $cnpg = false ]][[ end ]][[ end ]]
-[[- if and .NetworkPolicies .Stores -]]
+[[- if and .NetworkPolicies .Stores (not .ObjectStore.Provider) -]]
 # =============================================================================
 # The network fence (INFRARED_NETWORK_POLICIES, infrared-docs-internal ADR 0066
 # D1; README "The network fence"): the stores admit their callers alone (ADR 0066
@@ -129,6 +129,9 @@ spec:
         - protocol: TCP
           port: 9443
 [[- end ]]
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The network fence is off (INFRARED_NETWORK_POLICIES), or the stores is not
 # rendered here: this file holds no objects.

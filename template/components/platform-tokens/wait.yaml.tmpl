@@ -1,6 +1,6 @@
 [[- $ci := index .Images "code-index" ]][[ $codeIndex := and .ImageRegistry (or $ci.Tag $ci.Digest) ]]
 [[- $vm := true ]][[ range .Disabled ]][[ if eq . "victoria-metrics-k8s-stack" ]][[ $vm = false ]][[ end ]][[ end ]][[ $alertsSlack := and .AlertsSlack $vm ]]
-[[- if (or (eq .Edge "gateway") (and .Stores .Backup.Bucket) (and .Stores .SubstrateCapable .Registry .ImagePullSecret) $codeIndex $alertsSlack) -]]
+[[- if (or (eq .Edge "gateway") (and .Stores (not .ObjectStore.Provider) .Backup.Bucket) (and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry .ImagePullSecret) $codeIndex $alertsSlack) -]]
 # =============================================================================
 # Before the store: External Secrets' webhook answers.
 # =============================================================================

@@ -210,6 +210,43 @@ func TestDataFileStoresFields(t *testing.T) {
 	}
 }
 
+// TestObjectStore: the operator's ObjectStore loads from the data file by its
+// Go names and from -object-store by the chart's, needs Stores and both
+// buckets, and takes no provider but gcs.
+func TestObjectStore(t *testing.T) {
+	want := ObjectStore{Provider: "gcs", Registry: "acme-registry", Media: "acme-media"}
+	path := filepath.Join(t.TempDir(), "data.json")
+	if err := os.WriteFile(path, []byte(`{"clusterName": "c1", "Stores": true,
+		"ObjectStore": {"Provider": "gcs", "Registry": "acme-registry", "Media": "acme-media"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var d Data
+	if err := mergeDataFile(&d, path); err != nil || d.ObjectStore != want {
+		t.Errorf("loaded ObjectStore %+v, %v; want %+v", d.ObjectStore, err, want)
+	}
+	var got ObjectStore
+	if err := (jsonFlag[ObjectStore]{&got, "object-store"}).Set(`{"provider":"gcs","registry":"acme-registry","media":"acme-media"}`); err != nil || got != want {
+		t.Errorf("-object-store = %+v, %v; want %+v", got, err, want)
+	}
+	for name, c := range map[string]struct {
+		stores bool
+		o      ObjectStore
+		ok     bool
+	}{
+		"none":               {true, ObjectStore{}, true},
+		"gcs":                {true, want, true},
+		"without the stores": {false, want, false},
+		"no registry bucket": {true, ObjectStore{Provider: "gcs", Media: "acme-media"}, false},
+		"no media bucket":    {true, ObjectStore{Provider: "gcs", Registry: "acme-registry"}, false},
+		"buckets alone":      {true, ObjectStore{Registry: "acme-registry", Media: "acme-media"}, false},
+		"s3, reserved":       {true, ObjectStore{Provider: "s3", Registry: "acme-registry", Media: "acme-media"}, false},
+	} {
+		if errs := validateObjectStore(Data{Stores: c.stores, ObjectStore: c.o}); (len(errs) == 0) != c.ok {
+			t.Errorf("%s: %v, want valid %t", name, errs, c.ok)
+		}
+	}
+}
+
 // One node's stores load from the operator's JSON by the Go name, and the
 // flag wins over the file, as every other flag does.
 func TestDataFileStoresSingleNode(t *testing.T) {

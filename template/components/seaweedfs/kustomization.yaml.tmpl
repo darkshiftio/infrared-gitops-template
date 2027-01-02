@@ -1,4 +1,4 @@
-[[- if .Stores -]]
+[[- if and .Stores (not .ObjectStore.Provider) -]]
 # The second source of the `seaweedfs` Application (wave 18), in the namespace
 # stores: the S3 keys and the wait for Postgres (prepare.yaml), the S3
 # identities, and with backups the hourly copy (backup.yaml). Every object names
@@ -30,6 +30,9 @@ configMapGenerator:
       - scripts/store-paths.sh
       - scripts/store-journal.sh
 [[- end ]]
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The platform's own stores are off (INFRARED_STORES), so this component holds
 # no objects and no Application points at it.

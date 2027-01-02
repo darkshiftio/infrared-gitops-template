@@ -1,5 +1,5 @@
 [[- $on := true ]][[ range .Disabled ]][[ if eq . "seaweedfs" ]][[ $on = false ]][[ end ]][[ end ]]
-[[- $restore := and .Stores .Backup.Bucket .Restore.Point ]]
+[[- $restore := and .Stores (not .ObjectStore.Provider) .Backup.Bucket .Restore.Point ]]
 [[- $prefix := default .ClusterName .Backup.Prefix ]]
 [[- /* One node (StoresSingleNode, the chart's stores.singleNode): one of each server, and every file once. */ -]]
 [[- $single := .StoresSingleNode ]]
@@ -7,13 +7,13 @@
 [[- $certManager := true ]][[ range .Disabled ]][[ if eq . "cert-manager" ]][[ $certManager = false ]][[ end ]][[ end ]]
 [[- $mtls := and .StoresSecurity $certManager ]]
 [[- /* The bucket media (MediaStore, the chart's summaryvideo.store): the API's videos and pictures. */ -]]
-[[- $media := and .Stores .MediaStore ]]
+[[- $media := and .Stores (not .ObjectStore.Provider) .MediaStore ]]
 [[- /* Agent Substrate 1.0's snapshots, under v1/ in ate-snapshots, as an identity of its own. */ -]]
-[[- $substrate := and .Stores .SubstrateCapable .Registry ]]
+[[- $substrate := and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry ]]
 [[- if not $on -]]
 # seaweedfs is left out: the Installation names it among its disabled
 # components (INFRARED_DISABLED_COMPONENTS), so this file holds no objects.
-[[- else if .Stores -]]
+[[- else if and .Stores (not .ObjectStore.Provider) -]]
 # SeaweedFS 4.48 (chart 4.48.0), the platform's object store, in the namespace
 # stores. Wave 18, after the Postgres (17) that holds its filer metadata.
 #
@@ -540,6 +540,9 @@ spec:
         duration: 10s
         factor: 2
         maxDuration: 3m
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # SeaweedFS runs only with the platform's own stores (the operator's
 # INFRARED_STORES), so this file holds no objects.

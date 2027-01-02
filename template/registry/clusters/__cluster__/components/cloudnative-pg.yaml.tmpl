@@ -2,10 +2,16 @@
 [[- if not $on -]]
 # cloudnative-pg is left out: the Installation names it among its disabled
 # components (INFRARED_DISABLED_COMPONENTS), so this file holds no objects.
-[[- else if .Stores -]]
+[[- else if and .Stores (or (not .ObjectStore.Provider) .TenantStores) -]]
+[[- /* With the objects outside the cluster only the tenants' store needs it. */ -]]
+[[- if .ObjectStore.Provider -]]
+# CloudNativePG 1.30.3 (chart 0.29.2), the operator behind the tenants' store
+# (the `tenant-stores` Application, wave 17), with its CRDs. Wave 16.
+[[- else -]]
 # CloudNativePG 1.30.3 (chart 0.29.2), the operator behind the platform's one
 # Postgres (the `postgres` Application, wave 17), with its CRDs. Wave 16.
-[[- if and .Backup.Bucket .PostgresArchive.Enabled ]]
+[[- end ]]
+[[- if and (not .ObjectStore.Provider) .Backup.Bucket .PostgresArchive.Enabled ]]
 #
 # With backups, also CloudNativePG's Barman Cloud plugin 0.15.1 (chart 0.8.1),
 # which archives the WAL and takes the base backups, and components/cloudnative-pg:
@@ -52,7 +58,7 @@ spec:
             # components/postgres) was never recreated (2026-12-15).
             limits:
               memory: 2Gi
-[[- if and .Backup.Bucket .PostgresArchive.Enabled ]]
+[[- if and (not .ObjectStore.Provider) .Backup.Bucket .PostgresArchive.Enabled ]]
     - repoURL: https://cloudnative-pg.github.io/charts
       chart: plugin-barman-cloud
       targetRevision: 0.8.1
@@ -108,6 +114,9 @@ spec:
         duration: 10s
         factor: 2
         maxDuration: 3m
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # CloudNativePG runs only with the platform's own stores (the operator's
 # INFRARED_STORES), so this file holds no objects.

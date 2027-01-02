@@ -220,6 +220,15 @@ type Data struct {
 	// default, spreads it over three nodes as before; without Stores it
 	// changes nothing.
 	StoresSingleNode bool `json:"StoresSingleNode"`
+	// ObjectStore is where the stores' objects are, the chart's
+	// stores.objectStore (the operator's INFRARED_OBJECT_STORE_PROVIDER and
+	// INFRARED_OBJECT_STORE_BUCKET_*). Empty, the default, renders the files as
+	// before: SeaweedFS in the cluster. With a Provider, which needs Stores,
+	// the objects are in that cloud's own store: Zot keeps its layers in the
+	// bucket Registry as its own ServiceAccount, with no key, and SeaweedFS,
+	// its copies and restore, the platform's Postgres, CloudNativePG (unless
+	// TenantStores needs it here) and Agent Substrate are left out.
+	ObjectStore ObjectStore `json:"ObjectStore,omitzero"`
 	// TenantStores is the operator's INFRARED_TENANT_STORES, the chart's
 	// operator.tenantStores (infrared-docs-internal ADR 0120): the tenants'
 	// store, a Postgres apart from the platform's own for the databases
@@ -652,6 +661,16 @@ type RegistryRetention struct {
 	GCDelay       string   `json:"GCDelay"`
 }
 
+// ObjectStore is an object store outside the cluster: its Provider (empty:
+// SeaweedFS in the cluster; gcs: Google Cloud Storage) and its two buckets,
+// Registry for Zot's images and Media for the API's videos and pictures, which
+// this template only carries in the infrared Application.
+type ObjectStore struct {
+	Provider string `json:"Provider"`
+	Registry string `json:"Registry"`
+	Media    string `json:"Media"`
+}
+
 // Restore is a restore in progress: Point is the stamp of the backup restored
 // (e.g. 20261006T010500Z), Artifact its object under <prefix>/backups/
 // (<Point>.irbackup), and MirrorRun the mirror run whose current/ the buckets
@@ -944,6 +963,7 @@ func main() {
 	flag.BoolVar(&d.SubstrateCapable, "substrate-capable", false, "SubstrateCapable: the preflight's result")
 	flag.BoolVar(&d.Stores, "stores", false, "Stores: the platform's own Postgres and SeaweedFS")
 	flag.BoolVar(&d.StoresSingleNode, "stores-single-node", false, "StoresSingleNode: with Stores, SeaweedFS on the cluster's one node, every file once")
+	flag.Var(jsonFlag[ObjectStore]{&d.ObjectStore, "object-store"}, "object-store", `ObjectStore, as JSON: {"provider": "gcs", "registry": "<bucket>", "media": "<bucket>"} (empty: SeaweedFS in the cluster)`)
 	flag.BoolVar(&d.TenantStores, "tenant-stores", false, "TenantStores: the tenants' Postgres, for the databases zones ask for (ADR 0120)")
 	flag.BoolVar(&d.Valkey, "valkey", false, "Valkey: the API's shared cache in infrared-cache (INFRARED_CACHE_VALKEY, ADR 0122)")
 	flag.Var(backupFlag{&d.Backup}, "backup", `Backup, as JSON: {"bucket": "...", "endpoint": "https://...", "region": "...", "prefix": "...", "provider": "gcs"} (empty: no backups)`)
@@ -1080,6 +1100,7 @@ func mergeDataFile(d *Data, path string) error {
 		"substrate-capable":      func() { d.SubstrateCapable = explicit.SubstrateCapable },
 		"stores":                 func() { d.Stores = explicit.Stores },
 		"stores-single-node":     func() { d.StoresSingleNode = explicit.StoresSingleNode },
+		"object-store":           func() { d.ObjectStore = explicit.ObjectStore },
 		"tenant-stores":          func() { d.TenantStores = explicit.TenantStores },
 		"valkey":                 func() { d.Valkey = explicit.Valkey },
 		"backup":                 func() { d.Backup = explicit.Backup },
@@ -1192,6 +1213,7 @@ func validate(d Data) error {
 			errs = append(errs, fmt.Errorf("Disabled cannot name %q: the template always renders %q", name, Required))
 		}
 	}
+	errs = append(errs, validateObjectStore(d)...)
 	errs = append(errs, validateBackup(d.Backup)...)
 	if d.Backup.Provider == backupProviderGCS && d.PostgresArchive.Enabled {
 		errs = append(errs, errors.New("PostgresArchive.Enabled takes no Backup.Provider gcs: Barman's archive writes through the S3 API with a key, which Google Cloud Storage is not given here"))
@@ -1886,6 +1908,26 @@ func validateForge(forge, forgeURL string) []error {
 
 // validateBackup checks the shape of each Backup field that is set; an empty
 // Bucket turns backups off, so the others need one.
+func validateObjectStore(d Data) []error {
+	o := d.ObjectStore
+	if o == (ObjectStore{}) {
+		return nil
+	}
+	var errs []error
+	if o.Provider != "gcs" {
+		errs = append(errs, fmt.Errorf("ObjectStore.Provider must be gcs, or empty with no bucket, got %q", o.Provider))
+	}
+	if !d.Stores {
+		errs = append(errs, errors.New("ObjectStore needs Stores: it says where the stores' objects are"))
+	}
+	for name, bucket := range map[string]string{"Registry": o.Registry, "Media": o.Media} {
+		if !bucketName.MatchString(bucket) {
+			errs = append(errs, fmt.Errorf("ObjectStore.%s must be a bucket's name, got %q", name, bucket))
+		}
+	}
+	return errs
+}
+
 func validateBackup(b BackupTarget) []error {
 	var errs []error
 	if b.Bucket == "" {

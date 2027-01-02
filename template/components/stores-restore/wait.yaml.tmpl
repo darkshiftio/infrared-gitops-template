@@ -1,4 +1,4 @@
-[[- if and .Stores .Backup.Bucket .Restore.Point -]]
+[[- if and .Stores (not .ObjectStore.Provider) .Backup.Bucket .Restore.Point -]]
 # =============================================================================
 # Before the stores' restore: Postgres.
 # =============================================================================
@@ -135,6 +135,9 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # No restore is in progress (the Infrared operator's restore point is empty),
 # or there are no stores or backup bucket: nothing to wait for.

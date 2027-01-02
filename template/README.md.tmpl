@@ -8,6 +8,7 @@
 [[- $beside := and (eq .Edge "gateway") .TunnelID (eq .TunnelMode "beside") (not .PrivateEdge) -]]
 [[- $infrared := and (not .SignInPrivate) .InfraredHost -]]
 [[- $split := and (eq .Edge "gateway") .PlatformDomain .DomainTokenKey (not $tunnel) (not $private) -]]
+[[- $inside := and .Stores (not .ObjectStore.Provider) -]]
 [[- $layout := and .Stores .Registry .StoresOrgLayout -]]
 # [[ .GitopsRepoName ]]
 
@@ -53,7 +54,10 @@ components/
 [[- if eq .Edge "gateway" ]]
   platform-tokens/         ClusterSecretStore infrared-platform, over the Secret infrared-platform-tokens
 [[- end ]]
-[[- if .Stores ]]
+[[- if and .Stores .ObjectStore.Provider .Registry ]]
+  zot/                     the registry inside the cluster: its wait and the base of its config; its bucket is outside, with no key
+[[- end ]]
+[[- if $inside ]]
   postgres/                the platform's one Postgres: a CloudNativePG Cluster, a role and a database per consumer
   seaweedfs/               SeaweedFS's S3 identities and the hook that makes their keys
 [[- if .Registry ]]
@@ -133,7 +137,15 @@ products/                  yours: one directory per product (see "Products")
 [[- if not (contains " infisical " $disabled) ]]
 | 15 | `infisical` | Infisical, self-hosted, with bundled postgres and redis |
 [[- end ]]
-[[- if .Stores ]]
+[[- if and .Stores .ObjectStore.Provider ]]
+[[- if and .TenantStores (not (contains " cloudnative-pg " $disabled)) ]]
+| 16 | `cloudnative-pg` | CloudNativePG, the operator behind the tenants' store |
+[[- end ]]
+[[- if and .Registry (not (contains " zot " $disabled)) ]]
+| 20 | `zot` | Zot, the registry inside the cluster, at `[[ .Registry ]]` (namespace `registry`), every layer on Google Cloud Storage, `gs://[[ .ObjectStore.Registry ]]/zot`, as the ServiceAccount `registry/zot`, with no key |
+[[- end ]]
+[[- end ]]
+[[- if $inside ]]
 [[- if not (contains " cloudnative-pg " $disabled) ]]
 | 16 | `cloudnative-pg` | CloudNativePG, the operator behind the platform's one Postgres[[ if and .Backup.Bucket .PostgresArchive.Enabled ]], and its Barman Cloud plugin for backups[[ end ]] |
 [[- end ]]

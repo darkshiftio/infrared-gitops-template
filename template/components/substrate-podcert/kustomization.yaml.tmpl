@@ -1,4 +1,4 @@
-[[- if and .Stores .SubstrateCapable .Registry -]]
+[[- if and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry -]]
 # Agent Substrate's pod-certificate controller (the `substrate-podcert`
 # Application, wave 21), in the namespace podcertificate-controller-system:
 # its three CAs, made once by the PreSync hook in prepare.yaml[[ if .ImagePullSecret ]], the pull
@@ -63,6 +63,9 @@ patches:
             imagePullSecrets:
               - name: [[ .ImagePullSecret ]]
 [[- end ]]
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # Agent Substrate runs only where the operator's preflight found the cluster able
 # to host it, with the platform's own stores and the registry inside the

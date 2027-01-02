@@ -1,4 +1,4 @@
-[[- if and .Stores .Backup.Bucket .PostgresArchive.Enabled -]]
+[[- if and .Stores (not .ObjectStore.Provider) .Backup.Bucket .PostgresArchive.Enabled -]]
 # The second source of the `cloudnative-pg` Application (wave 16) when backups
 # are on: the wait for cert-manager, and the Barman Cloud plugin's certificates.
 # Every object names its own namespace.
@@ -7,9 +7,12 @@ kind: Kustomization
 resources:
   - wait.yaml
   - certificates.yaml
-[[- else if and .Stores .Backup.Bucket -]]
+[[- else if and .Stores (not .ObjectStore.Provider) .Backup.Bucket -]]
 # No WAL archive (spec.backup.postgres.archive, off by default), so this
 # component holds no objects and no Application points at it.
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # Backups are off (INFRARED_BACKUP), so this component holds no objects and no
 # Application points at it.

@@ -1,5 +1,5 @@
-[[- $substrate := and .Stores .SubstrateCapable .Registry -]]
-[[- if .Stores -]]
+[[- $substrate := and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry -]]
+[[- if and .Stores (not .ObjectStore.Provider) -]]
 # =============================================================================
 # Before the Cluster: the roles' Secrets, and CloudNativePG's webhook.
 # =============================================================================
@@ -204,6 +204,9 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The platform's own stores are off (INFRARED_STORES): nothing to prepare.
 [[- end ]]

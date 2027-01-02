@@ -1,4 +1,4 @@
-[[- if and .Stores .SubstrateCapable .Registry .AgentPool -]]
+[[- if and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry .AgentPool -]]
 # =============================================================================
 # The agents' warm capacity: the WorkerPool agents.
 # =============================================================================
@@ -98,6 +98,9 @@ spec:
       requests:
         cpu: [[ quote .AgentPool.RequestCPU ]]
         memory: [[ quote .AgentPool.RequestMemory ]]
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The agents' WorkerPool renders only where Agent Substrate runs (the
 # preflight's answer, the platform's stores and the registry inside the

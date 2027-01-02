@@ -11,7 +11,7 @@
 # Cluster and the tenants' data running, until a person deletes them.
 [[- if $here ]]
 #
-# On this cluster, which runs CloudNativePG for the platform's own stores.
+# On this cluster, which runs CloudNativePG for [[ if .ObjectStore.Provider ]]this store alone[[ else ]]the platform's own stores[[ end ]].
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application

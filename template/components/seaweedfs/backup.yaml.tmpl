@@ -1,10 +1,10 @@
-[[- $backups := and .Stores .Backup.Bucket .Copies.Recipients -]]
-[[- $restore := and .Stores .Backup.Bucket .Restore.Point -]]
+[[- $backups := and .Stores (not .ObjectStore.Provider) .Backup.Bucket .Copies.Recipients -]]
+[[- $restore := and .Stores (not .ObjectStore.Provider) .Backup.Bucket .Restore.Point -]]
 [[- $prefix := default .ClusterName .Backup.Prefix -]]
 [[- $credentials := default "infrared-platform-tokens" .Backup.Credentials.Secret -]]
 [[- $gcs := eq .Backup.Provider "gcs" -]]
-[[- $media := and .Stores .MediaStore -]]
-[[- if and .Stores .Backup.Bucket -]]
+[[- $media := and .Stores (not .ObjectStore.Provider) .MediaStore -]]
+[[- if and .Stores (not .ObjectStore.Provider) .Backup.Bucket -]]
 # =============================================================================
 # SeaweedFS's buckets, copied to the bucket outside the cluster every hour.
 # =============================================================================
@@ -300,6 +300,9 @@ spec:
                 name: restore-stores
                 optional: true
 [[- end ]]
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # Backups are off (INFRARED_BACKUP), or there are no stores: nothing to copy.
 [[- end ]]

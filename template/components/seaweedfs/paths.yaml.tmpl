@@ -1,6 +1,6 @@
 [[- $certManager := true ]][[ range .Disabled ]][[ if eq . "cert-manager" ]][[ $certManager = false ]][[ end ]][[ end -]]
 [[- $mtls := and .StoresSecurity $certManager -]]
-[[- if and .Stores (or .StorePaths .StoresMigration) -]]
+[[- if and .Stores (not .ObjectStore.Provider) (or .StorePaths .StoresMigration) -]]
 # =============================================================================
 # The stores' applier (infrared-docs-internal ADR 0087 D5 to D7, D10).
 # =============================================================================
@@ -370,10 +370,13 @@ spec:
               secret:
                 secretName: seaweedfs-client-cert
 [[- end ]]
-[[- else if .Stores -]]
+[[- else if and .Stores (not .ObjectStore.Provider) -]]
 # The stores' applier is off: the path rules are off (the Infrared chart's
 # stores.policies.enabled, INFRARED_STORES_POLICIES) and no migration between
 # the stores' layouts runs, so this file holds no objects.
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The platform's own stores are off (INFRARED_STORES): no applier.
 [[- end ]]

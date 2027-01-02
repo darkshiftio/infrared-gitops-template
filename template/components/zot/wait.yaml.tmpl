@@ -1,4 +1,17 @@
 [[- if and .Stores .Registry -]]
+[[- if .ObjectStore.Provider -]]
+# =============================================================================
+# Before Zot: the operator's Secrets.
+# =============================================================================
+#   zot-config-wait   Sync, wave -1, after zot-base (-3), before Zot (0), for
+#                     up to half an hour: the Secrets zot-config and zot-auth,
+#                     which the Infrared operator writes from zot-base. It
+#                     cannot be PreSync: zot-base is applied by this sync.
+#
+# Zot's bucket is outside the cluster and takes no key, so there is no store
+# to wait for.
+# =============================================================================
+[[- else -]]
 # =============================================================================
 # Before Zot: its store, its bucket's gateway, and the operator's Secrets.
 # =============================================================================
@@ -14,6 +27,7 @@
 #                     It cannot be PreSync: zot-base is applied by this sync, so
 #                     on a fresh install a PreSync wait for them waits for ever.
 # =============================================================================
+[[- end ]]
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -23,6 +37,7 @@ metadata:
     argocd.argoproj.io/hook: PreSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
     argocd.argoproj.io/sync-wave: "-10"
+[[- if not .ObjectStore.Provider ]]
 ---
 # Read only: CRDs, EndpointSlices and ClusterSecretStores, nothing else.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -60,8 +75,9 @@ subjects:
   - kind: ServiceAccount
     name: zot-wait
     namespace: registry
+[[- end ]]
 ---
-# get on the three Secrets Zot mounts or reads, to see that they exist.
+# get on the [[ if .ObjectStore.Provider ]]two[[ else ]]three[[ end ]] Secrets Zot mounts or reads, to see that they exist.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -74,7 +90,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["zot-config", "zot-auth", "zot-s3"]
+    resourceNames: ["zot-config", "zot-auth"[[ if not .ObjectStore.Provider ]], "zot-s3"[[ end ]]]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -94,6 +110,7 @@ subjects:
   - kind: ServiceAccount
     name: zot-wait
     namespace: registry
+[[- if not .ObjectStore.Provider ]]
 ---
 apiVersion: batch/v1
 kind: Job
@@ -182,6 +199,7 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+[[- end ]]
 ---
 apiVersion: batch/v1
 kind: Job
@@ -220,7 +238,7 @@ spec:
             - name: WAIT_STORES
               value: ""
             - name: WAIT_SECRETS
-              value: "registry/zot-config registry/zot-auth registry/zot-s3"
+              value: "registry/zot-config registry/zot-auth[[ if not .ObjectStore.Provider ]] registry/zot-s3[[ end ]]"
           command:
             - /bin/sh
             - -ec
