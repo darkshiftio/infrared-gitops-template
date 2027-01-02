@@ -102,6 +102,13 @@ bad() { echo "FAIL: store applier: $*" >&2; fail=1; }
 root="$(mktemp -d)"
 trap 'find "$root" -depth -delete 2>/dev/null || true' EXIT
 
+# ends <pid>: stops the sidecar, and tells it again until it is gone. Bash can lose a signal that comes while it starts a command,
+# and the wait after that had no end: a gate stood here for 47 minutes.
+ends() {
+  while kill "$1" 2>/dev/null; do sleep 0.05; done
+  wait "$1" 2>/dev/null || true
+}
+
 # --- The pretend stores -----------------------------------------------------------
 S=""
 # new_state <case>: an empty SeaweedFS of two volume servers, 100 GB each, 60
@@ -170,8 +177,7 @@ run_applier() {
     S3_REGISTRY_ACCESS_KEY_ID=AKIDREGISTRY0000000000 S3_REGISTRY_SECRET_ACCESS_KEY=registrysecretkey \
     S3_ATE_SNAPSHOTS_ACCESS_KEY_ID=AKIDSNAPSHOTS00000000 S3_ATE_SNAPSHOTS_SECRET_ACCESS_KEY=snapshotssecretkey \
     BUCKET_COPIES=2 JOURNAL_WAIT=120 bash -c 'export FAKE_MAIN_PID=$$; exec bash "$0"' "$scripts/store-paths.sh" >"$S/applier.log" 2>&1 || rc=$?
-  kill "$jpid" 2>/dev/null || true
-  wait "$jpid" 2>/dev/null || true
+  ends "$jpid"
   return "$rc"
 }
 # data <ConfigMap> <key>
@@ -944,8 +950,7 @@ mkdir -p "$S/work/req"
 env PATH="$fakes:$PATH" FAKE_STATE="$S" WORK="$S/work" NAMESPACE=stores bash "$scripts/store-journal.sh" >"$S/journal.log" 2>&1 &
 jpid=$!
 for _ in $(seq 1 100); do [ -e "$S/work/res/000005" ] && break; sleep 0.1; done
-kill "$jpid" 2>/dev/null || true
-wait "$jpid" 2>/dev/null || true
+ends "$jpid"
 answers="$(for n in 1 2 3 4 5; do head -c 5 "$S/work/res/00000$n" 2>/dev/null; echo; done | tr '\n' ' ')"
 [ "$answers" = "error error error error stale " ] && [ "$(data infrared-store-moves want)" = measure ] \
   && [ "$(data infrared-store-moves id)" = 20261117T101500Z ] && [ "$(data infrared-store-paths-applied hash)" = "" ] \
