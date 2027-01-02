@@ -2307,12 +2307,14 @@ spec:
                       annotations:
                         summary: >-
                           {{ `{{ $value }} place(s) for managed workstations need a person:
-                          {{ if eq $labels.reason "PlaceNotReady" }}their cluster lacks something{{ else }}their cluster, or a program on it, does not answer{{ end }}.` }}
+                          {{ if eq $labels.reason "PlaceNotReady" }}their cluster lacks something{{ else if eq $labels.reason "LeftBehind" }}something of a workstation is left there{{ else }}their cluster, or a program on it, does not answer{{ end }}.` }}
                         description: >-
                           kubectl get workstationplaces -o wide says which, and why, in the column Message. While a place
                           does not answer, the workstations there may go on, and the operator starts, stops, moves and saves
                           none of them. One whose cluster lacks something takes no new workstation until a person has put
-                          that there. The workstations there say the same of themselves, which is no alert of its own.
+                          that there. The workstations there say the same of themselves, which is no alert of its own. What
+                          is left at a place costs money and may hold somebody's work: the column names each, and says what
+                          a person can do with it. The workstations there go on.
                         resolved: "No place for managed workstations needs a person for that any more."
                     # A home whose save is late: what was done there since the last
                     # one is on one disk alone. By itself the operator tries a save
