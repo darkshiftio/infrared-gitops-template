@@ -989,7 +989,8 @@ for v in "${variants[@]}"; do
       bad "$variant: a rule group reads more than this install's own series ($want_own): $own_json $(grep -rl 'kind: VMRule$' "$out" | tr '\n' ' ')"
     fi
     vmrule_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"VMRule\" and .metadata.name == \"infrared-platform\") | tojson")"
-    want_rules="InfraredAPIDown:critical InfraredAPIMemoryHigh:warning InfraredOperatorDown:critical InfraredOperatorReconcileErrors:warning InfraredMetricsStoreDown:critical"
+    want_rules="InfraredAPIDown:critical InfraredAPIMemoryHigh:warning InfraredAPIForgeErrors:warning"
+    want_rules="$want_rules InfraredOperatorDown:critical InfraredOperatorReconcileErrors:warning InfraredMetricsStoreDown:critical"
     want_rules="$want_rules InfraredConformanceRunStuck:warning InfraredTemplateConformanceStale:warning"
     want_rules="$want_rules InfraredInstallConformanceFailed:warning InfraredInstallConformanceStale:warning"
     want_rules="$want_rules InfraredGrypeCopyStale:warning InfraredGrypeCopyMissing:warning"
@@ -1220,6 +1221,23 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
       ok "$variant: the API over four fifths of its memory limit is an alert on platform $want_platform, at once and for an hour after"
     else
       bad "$variant: the alert on the API's memory is wrong: $memory_rule"
+    fi
+    # The API failing an operation on the forge's answers (workspace TODO 1578;
+    # README "An install's own alerts"): a 502 to one of the operations that
+    # read or write the forge, in every five minutes of fifteen, one alert for
+    # each operation, on this platform alone.
+    forge_ops='(list|create|move|hydrate|replan)-product-issues?|list-product-run-issues|(list|add)-issue-comments?|announce-product-done|start-incident-change'
+    forge_ops="$forge_ops"'|(list|create)-org-repos?|get-repo-(kind|activity)|upload-repo-starter|set-product-environments'
+    forge_ops="$forge_ops"'|(get|set)-team-context(-file|-entry)?|add-team-history|get-team-suggestions|seed-team-context'
+    forge_ops="$forge_ops"'|(get|set|delete)-human-office(-note)?|(list|export)-human-library|(get|set)-human-library-entry'
+    want_forge="sum by (op) (increase(infrared_api_requests_total{job=\"infrared-api\", platform=\"$want_platform\", status=\"502\", op=~\"$forge_ops\"}[5m])) > 0"
+    forge_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredAPIForgeErrors")' <<<"$vmrule_json")"
+    if [ "$(jq -r '.expr' <<<"$forge_rule")" = "$want_forge" ] \
+      && jq -e '.for == "15m" and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true"}
+          and (.annotations | keys) == ["description", "summary"] and (.annotations.summary | contains("{{ `{{ $labels.op }}` }}"))' <<<"$forge_rule" >/dev/null; then
+      ok "$variant: an operation on the forge that the API has answered with 502 for 15 minutes is an alert on platform $want_platform, one for each operation"
+    else
+      bad "$variant: the alert on the API's forge errors is wrong: $forge_rule"
     fi
     # Agents that stand still while nothing is broken (workspace TODO 1561;
     # README "An install's own alerts"): the runs that wait for a person, by org
@@ -5712,9 +5730,9 @@ fi
 # remote write (its URL shown on vmagent's own series), the platform name
 # (vmagent's label and the platform rules' selectors, their groups' filter and
 # the store queries of their Slack text) and the writes-failing rule alone.
-# Text first, comments aside: the 79 lines that go
+# Text first, comments aside: the 80 lines that go
 # are the label, the filter of the chart's groups, of infrared-platform and of
-# infrared-kubernetes, the fifteen rules' expressions (the two stale conformance
+# infrared-kubernetes, the sixteen rules' expressions (the two stale conformance
 # alerts' in two lines and four), the two of InfraredAPIMemoryHigh's, the seven
 # lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
@@ -5737,7 +5755,7 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 79 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 80 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
   && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));
@@ -6077,7 +6095,8 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         | jq -r '[.maxLabelsPerTimeseries, .["storage.maxHourlySeries"], .["storage.maxDailySeries"], ((.["vmalert.proxyURL"] | length) > 0 | tostring)] | join(" ")')" = "40 2000000 5000000 true" ] \
       && ok "telemetry-metrics: VMSingle gets the caps beside the chart's own vmalert argument" \
       || bad "telemetry-metrics: VMSingle's caps are lost or replace the chart's own argument after tpl"
-    # Fourteen summaries name a label (a reconcile's controller, the four
+    # Fifteen summaries name a label (the operation the API fails on the
+    # forge's answers, a reconcile's controller, the four
     # conformance alerts' template, the writes' URL, the object store's disk
     # that is low, a late certificate's issuer, the org whose model key or
     # federated access Anthropic refuses, the org whose audits failed and
@@ -6095,7 +6114,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.description // empty | select(contains("{{ $labels."))] | length),
             ([.[] | (.annotations // {}) | del(.action) | .[] | select(contains("`"))] | length),
             ([.[].annotations.action // empty | select(contains("{{ `") or contains("` }}"))] | length),
-            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "14 9 0 0 2" ] \
+            ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "15 9 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
     installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \
