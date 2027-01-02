@@ -1919,7 +1919,7 @@ before. The `victoria-metrics-k8s-stack` Application's `grafana` values gain:
 | Setting | Value |
 |---|---|
 | `grafana.ini` `server.root_url` | `<GrafanaURL>/` |
-| `auth.disable_login_form` | `true`: no one signs in with a password, only through Infrared (workspace TODO 794). The local `admin` stays for the sidecars `grafana-sc-dashboard` and `grafana-sc-datasources`, which call Grafana's reload API on localhost as it (`REQ_USERNAME` and `REQ_PASSWORD` from the Secret `victoria-metrics-k8s-stack-grafana`), so `[auth.basic]` stays on. Break glass is that admin's basic auth on the API, or a values change that shows the form again; taking its password away needs those sidecars on a ServiceAccount token first |
+| `auth.disable_login_form` | `true`: no one signs in with a password, only through Infrared (workspace TODO 794). The local `admin` stays for the sidecars `grafana-sc-dashboard` and `grafana-sc-datasources`, which call Grafana's reload API on localhost as it (`REQ_USERNAME` and `REQ_PASSWORD` from the Secret `grafana-admin`), so `[auth.basic]` stays on. Break glass is that admin's basic auth on the API, or a values change that shows the form again; taking its password away needs those sidecars on a ServiceAccount token first |
 | `auth.login_maximum_lifetime_duration` | `12h`, as long as Infrared's own session |
 | `auth.generic_oauth` | `enabled`, `name: Infrared`, `client_id: grafana`, `auto_login`, `allow_sign_up`, `use_pkce`, `use_refresh_token`, scopes `openid email profile offline_access` |
 | `auth_url` | `https://<InfraredHost>/api/v1/oidc/authorize`, where the browser goes |
@@ -1985,34 +1985,46 @@ the Kubernetes API's proxy included: at the home, `kubectl get --raw
 /api/v1/namespaces/monitoring/services/victoria-metrics-k8s-stack-grafana:80/proxy/metrics`
 returned about 3,500 `grafana_` lines.
 
+The same PreSync hook, `grafana-metrics-prepare`, also makes Grafana's local
+admin Secret `monitoring/grafana-admin` once in the cluster, and
+`grafana.admin.existingSecret: grafana-admin` points the chart at it (workspace
+TODO 1553). Without an existing Secret, `helm template` under Argo CD rendered a
+fresh random password into `Secret/victoria-metrics-k8s-stack-grafana` and a new
+`checksum/secret` pod annotation on every render, rotating the break-glass
+password and restarting Grafana whenever Argo CD drew the chart afresh.
+
 | Part | What it does |
 |---|---|
-| The Secret `monitoring/grafana-metrics` | `kubernetes.io/basic-auth`: `username` `vmagent`, `password` 48 random letters and digits. The Application's PreSync hook `grafana-metrics-prepare` (alpine/k8s by digest, with a Role that may get that Secret and create Secrets in `monitoring`) makes it before every sync if it is absent, and never replaces or prints it |
-| Grafana | `envValueFrom`: `GF_METRICS_BASIC_AUTH_USERNAME` and `GF_METRICS_BASIC_AUTH_PASSWORD` from the Secret's `username` and `password`, Grafana's `[metrics]` `basic_auth_username` and `basic_auth_password`. Not optional: Grafana waits for the Secret. A request for `/metrics` without them is answered 401 |
-| vmagent | the chart's VMServiceScrape `victoria-metrics-k8s-stack-grafana` (`grafana.vmScrape`): the chart's one endpoint, the Service's port, with `basicAuth` from the same Secret, which the VictoriaMetrics operator reads in `monitoring` and writes into vmagent's configuration. The target's job stays `victoria-metrics-k8s-stack-grafana` |
+| The Secret `monitoring/grafana-admin` | `Opaque`: `admin-user` `admin`, `admin-password` 48 random letters and digits. `grafana-metrics-prepare` makes it before every sync if it is absent, and never replaces or prints it. `grafana.admin.existingSecret: grafana-admin` omits the chart's own `Secret` and `checksum/secret` pod annotation, and gives `grafana` (`GF_SECURITY_ADMIN_USER`, `GF_SECURITY_ADMIN_PASSWORD`) and its two sidecars `grafana-sc-dashboard` and `grafana-sc-datasources` (`REQ_USERNAME`, `REQ_PASSWORD`) the same Secret |
+| The Secret `monitoring/grafana-metrics` | `kubernetes.io/basic-auth`: `username` `vmagent`, `password` 48 random letters and digits. The Application's PreSync hook `grafana-metrics-prepare` (alpine/k8s by digest, with a Role that may get `grafana-admin` and `grafana-metrics` and create Secrets in `monitoring`) makes it before every sync if it is absent, and never replaces or prints it |
+| Grafana | `envValueFrom`: `GF_METRICS_BASIC_AUTH_USERNAME` and `GF_METRICS_BASIC_AUTH_PASSWORD` from `grafana-metrics`'s `username` and `password`, Grafana's `[metrics]` `basic_auth_username` and `basic_auth_password`. Not optional: Grafana waits for the Secret. A request for `/metrics` without them is answered 401 |
+| vmagent | the chart's VMServiceScrape `victoria-metrics-k8s-stack-grafana` (`grafana.vmScrape`): the chart's one endpoint, the Service's port, with `basicAuth` from `grafana-metrics`, which the VictoriaMetrics operator reads in `monitoring` and writes into vmagent's configuration. The target's job stays `victoria-metrics-k8s-stack-grafana` |
 
-The password is made in the cluster, as the stores' hooks make theirs. A value
-made by the render (Helm's `randAlphaNum` or `lookup`) would change at every
-render under Argo CD. The VictoriaMetrics operator generates a password only
-for a VMUser a VMAuth selects, and the VMAuth comes only with `.MetricsAuth`.
-External Secrets' generators would need External Secrets, which `.Disabled`
-may leave out where this stack runs.
+Both passwords are made in the cluster, as the stores' hooks make theirs. A
+value made by the render (Helm's `randAlphaNum` or `lookup`) would change at
+every render under Argo CD. The VictoriaMetrics operator generates a password
+only for a VMUser a VMAuth selects, and the VMAuth comes only with
+`.MetricsAuth`. External Secrets' generators would need External Secrets, which
+`.Disabled` may leave out where this stack runs.
 
-A sync runs the hook first, so the Secret is there before Grafana's pod or
-vmagent's scrape names it. The template version that brings this restarts
-Grafana, whose environment changes; vmagent reloads its configuration without a
-restart. Until both have moved, a scrape or two of Grafana can be refused; the
-chart's `TargetDown` waits 10 minutes. Grafana's figures stay in the metrics
-store, under that job, for anyone who reads the store.
+A sync runs the hook first, so both Secrets are there before Grafana's pod or
+vmagent's scrape names them. The template version that brings `grafana-admin`
+restarts Grafana once, whose admin Secret reference and pod annotations change;
+after that, re-rendering the chart under Argo CD leaves Grafana's pod as it was.
+Until both Grafana and vmagent have moved on a credential change, a scrape or
+two of Grafana can be refused; the chart's `TargetDown` waits 10 minutes.
+Grafana's figures stay in the metrics store, under that job, for anyone who
+reads the store.
 
-To rotate the password, delete the Secret, sync the Application (its hook makes
-a new one), and restart Grafana
+To rotate either password, delete its Secret, sync the Application (its hook
+makes a new one), and restart Grafana
 (`kubectl -n monitoring rollout restart deployment victoria-metrics-k8s-stack-grafana`).
-The VictoriaMetrics operator writes the new password into vmagent's
-configuration when it next reconciles the VMAgent, within about a minute.
-`scripts/metrics-auth-check.sh` (see "The metrics' door") checks it on a
-running install: Grafana's `/metrics` answers 401 without the credential, from
-its probe pod and through the Kubernetes API's proxy, and its target is up.
+For `grafana-metrics`, the VictoriaMetrics operator writes the new password into
+vmagent's configuration when it next reconciles the VMAgent, within about a
+minute. `scripts/metrics-auth-check.sh` (see "The metrics' door") checks
+`/metrics` on a running install: Grafana's `/metrics` answers 401 without the
+credential, from its probe pod and through the Kubernetes API's proxy, and its
+target is up.
 
 ### An install's own alerts
 

@@ -354,12 +354,16 @@
 #     build; with any of the three unset nothing changes, and an ArgoCDURL
 #     with a trailing slash, a query, a fragment, a user or no scheme is
 #     refused
-#   - Grafana's own metrics (workspace TODO 794): wherever the metrics stack
-#     renders, at every stage of the metrics' door, Grafana's /metrics takes
-#     basic auth from the Secret grafana-metrics through its environment, never
-#     grafana.ini; vmagent's scrape of Grafana sends the same; a PreSync hook
-#     makes that Secret once in monitoring, never replacing it, its image by
-#     digest; and the chart takes all of it through its tpl
+#   - Grafana's own metrics and local admin (workspace TODO 794, TODO 1553):
+#     wherever the metrics stack renders, at every stage of the metrics' door,
+#     Grafana's /metrics takes basic auth from the Secret grafana-metrics
+#     through its environment, never grafana.ini, and vmagent's scrape of
+#     Grafana sends the same; grafana.admin.existingSecret names grafana-admin,
+#     omitting the chart's own Secret and checksum/secret so two renders of the
+#     chart are byte-for-byte identical, while grafana and its two sidecars read
+#     grafana-admin; the PreSync hook grafana-metrics-prepare makes both Secrets
+#     once in monitoring, never replacing them, its image by digest; and the
+#     chart takes all of it through its tpl
 #   - the network fence (infrared-docs-internal ADR 0066 D1): with
 #     NetworkPolicies, every platform namespace a component makes has its
 #     ingress policy, whose first rule admits the platform alone (no org's
@@ -1632,38 +1636,44 @@ InfraredWorkstationSaveOverdue 30m max by (org) (last_over_time(infrared_worksta
       [ "$mb" = '[]' ] && ok "$variant: no nightly copy of the metrics, which needs Google Cloud and a gcs bucket" \
         || bad "$variant: the metrics' nightly copy rendered without Google Cloud and a gcs bucket: $mb"
     fi
-    # Grafana's own metrics (README "Grafana's own metrics"; workspace TODO
-    # 794), at every stage of the door: Grafana's /metrics takes basic auth
-    # from the Secret grafana-metrics through its environment, never
-    # grafana.ini; vmagent's scrape of Grafana, the chart's one endpoint,
-    # sends the same; and the PreSync hook grafana-metrics-prepare makes the
-    # Secret in monitoring: its image by digest, a Role that gets that Secret
-    # alone and creates, and a script that reads the Secret before it creates
-    # one and never deletes, patches or replaces it. No Secret of that name
-    # renders.
+    # Grafana's own metrics and local admin (README "Grafana's own metrics";
+    # workspace TODO 794, TODO 1553), at every stage of the door:
+    # grafana.admin.existingSecret names grafana-admin; Grafana's /metrics takes
+    # basic auth from the Secret grafana-metrics through its environment, never
+    # grafana.ini; vmagent's scrape of Grafana, the chart's one endpoint, sends
+    # the same; and the PreSync hook grafana-metrics-prepare makes both Secrets
+    # in monitoring: its image by digest, a Role that gets those two Secrets
+    # alone and creates, and a script that reads each Secret before it creates
+    # one and never deletes, patches or replaces either. No Secret of those
+    # names renders.
     gm_values="$(yq -o json -I0 '.spec.source.helm.valuesObject | {
+        "admin": (.grafana.admin // null),
         "env": [.grafana.envValueFrom | to_entries[] | select(.key | test("^GF_METRICS_")) | .key + "=" + .value.secretKeyRef.name + "/" + .value.secretKeyRef.key],
         "ini": (.grafana["grafana.ini"].metrics // null),
         "scrape": [.grafana.vmScrape.spec.endpoints[] | .port + " " + .basicAuth.username.name + "/" + .basicAuth.username.key + " " + .basicAuth.password.name + "/" + .basicAuth.password.key],
         "hook": [.extraObjects[] | select(.metadata.name == "grafana-metrics-prepare") | .kind + " " + .metadata.namespace + " " + .metadata.annotations["argocd.argoproj.io/hook"] + " " + .metadata.annotations["argocd.argoproj.io/sync-wave"]],
         "rules": [.extraObjects[] | select(.kind == "Role" and .metadata.name == "grafana-metrics-prepare") | .rules[]],
-        "secret": [.extraObjects[] | select(.kind == "Secret" and .metadata.name == "grafana-metrics")]}' "$vm")"
-    gm_want='{"env":["GF_METRICS_BASIC_AUTH_USERNAME=grafana-metrics/username","GF_METRICS_BASIC_AUTH_PASSWORD=grafana-metrics/password"],"ini":null,'
+        "secret": [.extraObjects[] | select(.kind == "Secret" and (.metadata.name == "grafana-admin" or .metadata.name == "grafana-metrics" or .metadata.name == "victoria-metrics-k8s-stack-grafana"))]}' "$vm")"
+    gm_want='{"admin":{"existingSecret":"grafana-admin"},'
+    gm_want="$gm_want"'"env":["GF_METRICS_BASIC_AUTH_USERNAME=grafana-metrics/username","GF_METRICS_BASIC_AUTH_PASSWORD=grafana-metrics/password"],"ini":null,'
     gm_want="$gm_want"'"scrape":["{{ .Values.grafana.service.portName }} grafana-metrics/username grafana-metrics/password"],'
     gm_want="$gm_want"'"hook":["ServiceAccount monitoring PreSync -10","Role monitoring PreSync -10","RoleBinding monitoring PreSync -10","Job monitoring PreSync -9"],'
-    gm_want="$gm_want"'"rules":[{"apiGroups":[""],"resources":["secrets"],"resourceNames":["grafana-metrics"],"verbs":["get"]},{"apiGroups":[""],"resources":["secrets"],"verbs":["create"]}],"secret":[]}'
+    gm_want="$gm_want"'"rules":[{"apiGroups":[""],"resources":["secrets"],"resourceNames":["grafana-admin","grafana-metrics"],"verbs":["get"]},{"apiGroups":[""],"resources":["secrets"],"verbs":["create"]}],"secret":[]}'
     gm_job='.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "Job" and .metadata.name == "grafana-metrics-prepare") | .spec.template.spec'
     gm_sh="$(yq -r "$gm_job | .containers[0].command[2]" "$vm")"
     if [ "$gm_values" = "$gm_want" ] \
       && [ "$(yq -r "$gm_job | .serviceAccountName + \" \" + (.securityContext.runAsNonRoot | tostring)" "$vm")" = "grafana-metrics-prepare true" ] \
       && yq -r "$gm_job | .containers[0].image" "$vm" | grep -qE '^docker\.io/alpine/k8s:[0-9.]+@sha256:[0-9a-f]{64}$' \
       && [ "$(grep -oE 'kubectl [a-z]+' <<<"$gm_sh" | tr '\n' ' ')" = "kubectl get kubectl create " ] \
-      && grep -qx 'if kubectl get secret grafana-metrics >/dev/null 2>&1; then' <<<"$gm_sh" \
-      && grep -qx 'type: kubernetes.io/basic-auth' <<<"$gm_sh" && grep -qx '  username: vmagent' <<<"$gm_sh" \
-      && grep -qx "  password: \$password" <<<"$gm_sh" && grep -qF "head -c 48)" <<<"$gm_sh"; then
-      ok "$variant: Grafana's /metrics takes the Secret grafana-metrics from its environment, vmagent's scrape sends it, and a PreSync hook makes it once"
+      && grep -qFx "  if kubectl get secret \"\$name\" >/dev/null 2>&1; then" <<<"$gm_sh" \
+      && grep -qFx "type: \$type" <<<"$gm_sh" && grep -qFx "  name: \$name" <<<"$gm_sh" \
+      && grep -qFx "  \$user_key: \$user" <<<"$gm_sh" && grep -qFx "  \$pass_key: \$password" <<<"$gm_sh" \
+      && grep -qFx 'ensure_secret grafana-admin Opaque admin-user admin admin-password' <<<"$gm_sh" \
+      && grep -qFx 'ensure_secret grafana-metrics kubernetes.io/basic-auth username vmagent password' <<<"$gm_sh" \
+      && grep -qF "head -c 48)" <<<"$gm_sh"; then
+      ok "$variant: Grafana uses grafana-admin, its /metrics takes grafana-metrics from its environment, vmagent's scrape sends it, and a PreSync hook makes both once"
     else
-      bad "$variant: Grafana's metrics credential is $gm_values, want $gm_want, or the hook grafana-metrics-prepare is wrong"
+      bad "$variant: Grafana's admin or metrics credential is $gm_values, want $gm_want, or the hook grafana-metrics-prepare is wrong"
     fi
   fi
   if [ -n "$token_host" ]; then
@@ -5895,25 +5905,37 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
     [ "$(yq -N -r 'select(.kind == "VMNodeScrape") | .spec.relabelConfigs[] | select(.action == "labelmap") | .regex' "$work/vmks.yaml" | wc -l | tr -d ' ')" = 0 ] \
       && [ "$(yq -N -r 'select(.kind == "VMNodeScrape") | .metadata.name' "$work/vmks.yaml" | wc -l | tr -d ' ')" -ge 2 ] \
       && ok "gateway: the kubelet and cAdvisor scrapes copy no node labels" || bad "gateway: a VMNodeScrape copies node labels onto its series"
-    # Grafana's own metrics through the chart (README "Grafana's own
-    # metrics"): vmagent's scrape of Grafana on the grafana Service's own port
-    # with the Secret grafana-metrics; Grafana's container taking the same from
-    # its environment, with no password in grafana.ini (the chart's
-    # assertNoLeakedSecrets passed); the hook's script through tpl unchanged.
+    # Grafana's own metrics and local admin through the chart (README
+    # "Grafana's own metrics"; workspace TODO 794, TODO 1553): vmagent's scrape
+    # of Grafana on the grafana Service's own port with the Secret
+    # grafana-metrics; Grafana's container taking the same from its environment,
+    # with no password in grafana.ini (the chart's assertNoLeakedSecrets
+    # passed); no admin Secret or checksum/secret pod annotation from the chart,
+    # grafana and both sidecars reading grafana-admin, two renders of the chart
+    # byte-for-byte identical, and the hook's script through tpl unchanged.
     g_port="$(yq -N -r 'select(.kind == "Service" and .metadata.name == "victoria-metrics-k8s-stack-grafana") | .spec.ports[0].name' "$work/vmks.yaml")"
     g_ini="$(yq -N -r 'select(.kind == "ConfigMap" and .metadata.name == "victoria-metrics-k8s-stack-grafana") | .data["grafana.ini"]' "$work/vmks.yaml")"
+    g_dep="$(one_doc "$work/vmks.yaml" Deployment victoria-metrics-k8s-stack-grafana)"
+    g_admin_env='["grafana-sc-dashboard:REQ_PASSWORD=grafana-admin/admin-password","grafana-sc-dashboard:REQ_USERNAME=grafana-admin/admin-user","grafana-sc-datasources:REQ_PASSWORD=grafana-admin/admin-password","grafana-sc-datasources:REQ_USERNAME=grafana-admin/admin-user","grafana:GF_SECURITY_ADMIN_PASSWORD=grafana-admin/admin-password","grafana:GF_SECURITY_ADMIN_USER=grafana-admin/admin-user"]'
     gm_hook='select(.kind == "Job" and .metadata.name == "grafana-metrics-prepare") | .spec.template.spec.containers[0].command[2]'
     if [ -n "$g_port" ] \
       && [ "$(one_doc "$work/vmks.yaml" VMServiceScrape victoria-metrics-k8s-stack-grafana | yq -o json -I0 '[.metadata.namespace] + [.spec.endpoints[] | .port + " " + .basicAuth.username.name + "/" + .basicAuth.username.key + " " + .basicAuth.password.name + "/" + .basicAuth.password.key]')" \
         = "[\"monitoring\",\"$g_port grafana-metrics/username grafana-metrics/password\"]" ] \
-      && [ "$(one_doc "$work/vmks.yaml" Deployment victoria-metrics-k8s-stack-grafana | yq -o json -I0 '[.spec.template.spec.containers[] | select(.name == "grafana") | .env[] | select(.name | test("^GF_METRICS_")) | .name + "=" + .valueFrom.secretKeyRef.name + "/" + .valueFrom.secretKeyRef.key]')" \
+      && [ "$(yq -o json -I0 '[.spec.template.spec.containers[] | select(.name == "grafana") | .env[] | select(.name | test("^GF_METRICS_")) | .name + "=" + .valueFrom.secretKeyRef.name + "/" + .valueFrom.secretKeyRef.key]' <<<"$g_dep")" \
         = '["GF_METRICS_BASIC_AUTH_PASSWORD=grafana-metrics/password","GF_METRICS_BASIC_AUTH_USERNAME=grafana-metrics/username"]' ] \
+      && [ -z "$(yq -N -r 'select(.kind == "Secret" and (.metadata.name == "victoria-metrics-k8s-stack-grafana" or .metadata.name == "grafana-admin" or .metadata.name == "grafana-metrics")) | .metadata.name' "$work/vmks.yaml")" ] \
+      && [ "$(yq -r '(.spec.template.metadata.annotations // {}) | has("checksum/secret")' <<<"$g_dep")" = false ] \
+      && [ "$(yq -o json -I0 '[.spec.template.spec.containers[] | .name + ":" + (.env[] | select(.name == "GF_SECURITY_ADMIN_USER" or .name == "GF_SECURITY_ADMIN_PASSWORD" or .name == "REQ_USERNAME" or .name == "REQ_PASSWORD") | .name + "=" + .valueFrom.secretKeyRef.name + "/" + .valueFrom.secretKeyRef.key)] | sort' <<<"$g_dep")" \
+        = "$g_admin_env" ] \
       && [ -n "$g_ini" ] && ! grep -q 'basic_auth' <<<"$g_ini" \
       && [ -n "$(yq -N -r "$gm_hook" "$work/vmks.yaml")" ] \
-      && [ "$(yq -N -r "$gm_hook" "$work/vmks.yaml")" = "$(yq -r ".spec.source.helm.valuesObject.extraObjects[] | $gm_hook" "$vmks_app")" ]; then
-      ok "gateway: the chart scrapes Grafana on its Service's port ($g_port) with grafana-metrics, gives Grafana the same from its environment, and keeps the hook's script"
+      && [ "$(yq -N -r "$gm_hook" "$work/vmks.yaml")" = "$(yq -r ".spec.source.helm.valuesObject.extraObjects[] | $gm_hook" "$vmks_app")" ] \
+      && helm template victoria-metrics-k8s-stack "$work/vmks-chart/victoria-metrics-k8s-stack" -n monitoring \
+        -f "$work/vmks-values.yaml" >"$work/vmks-2.yaml" 2>"$work/vmks-2.err" \
+      && cmp -s "$work/vmks.yaml" "$work/vmks-2.yaml"; then
+      ok "gateway: the chart omits Grafana's Secret and checksum/secret, wires grafana-admin to grafana and both sidecars, renders deterministically, scrapes Grafana on $g_port with grafana-metrics, and keeps the hook's script"
     else
-      bad "gateway: Grafana's metrics credential through the chart: its scrape, its environment, grafana.ini or the hook's script is wrong"
+      bad "gateway: Grafana's admin or metrics credential through the chart, its determinism, grafana.ini or the hook's script is wrong"
     fi
   else
     bad "gateway: helm template victoria-metrics-k8s-stack $vmks_version: $(head -c 300 "$work/vmks.err")"
