@@ -1,4 +1,4 @@
-[[- if and .Stores .Backup.Bucket .Restore.Point -]]
+[[- if and .Stores (not .ObjectStore.Provider) .Backup.Bucket .Restore.Point -]]
 # =============================================================================
 # A restore, from [[ .Restore.Point ]]: SeaweedFS waits for Postgres's records.
 # =============================================================================
@@ -118,6 +118,9 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # No restore is in progress: SeaweedFS waits for nothing more.
 [[- end ]]

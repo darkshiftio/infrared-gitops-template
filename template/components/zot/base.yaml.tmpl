@@ -20,7 +20,10 @@
 # alone.
 [[- end ]]
 #
-[[- if $layout ]]
+[[- if .ObjectStore.Provider ]]
+#   storage  every layer and manifest in the bucket [[ .ObjectStore.Registry ]] on Google
+#            Cloud Storage, under zot/. Zot's own database, the users' API keys among it, is in
+[[- else if $layout ]]
 #   storage  every layer and manifest in SeaweedFS's bucket registry, at its
 #            root (no rootdirectory): the stores' org layout (the
 #            Installation's status.storage.layout, infrared-docs-internal ADR
@@ -87,8 +90,15 @@
 [[- end ]]
 #   log      info: Zot's default, debug, logs every storage call.
 #
+[[- if .ObjectStore.Provider ]]
+# No key is here or anywhere: without a key file Zot's gcs driver signs in as
+# the pod, the ServiceAccount registry/zot (Workload Identity). The root is
+# written out in every layout: Zot itself puts /zot where this driver is given
+# none, so the repositories are at gs://[[ .ObjectStore.Registry ]]/zot/<repository>.
+[[- else ]]
 # The S3 keys are not here: Zot's S3 driver reads AWS_ACCESS_KEY_ID and
 # AWS_SECRET_ACCESS_KEY from its environment, the Secret zot-s3 (s3-keys.yaml).
+[[- end ]]
 # Every key below is Zot v2.1.24's (`zot verify` accepts this file).
 # =============================================================================
 apiVersion: v1
@@ -123,6 +133,11 @@ data:
           ]
         },
         "storageDriver": {
+[[- if .ObjectStore.Provider ]]
+          "name": [[ .ObjectStore.Provider | quote ]],
+          "rootdirectory": "/zot",
+          "bucket": [[ .ObjectStore.Registry | quote ]]
+[[- else ]]
           "name": "s3",
 [[- if not $layout ]]
           "rootdirectory": "/zot",
@@ -132,6 +147,7 @@ data:
           "regionendpoint": "http://seaweedfs-s3.stores.svc:8333",
           "forcepathstyle": true,
           "secure": false
+[[- end ]]
         }
       },
       "http": {

@@ -1,4 +1,4 @@
-[[- if and .Stores .SubstrateCapable .Registry -]]
+[[- if and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry -]]
 # Agent Substrate's control plane (the `substrate` Application, wave 22), in
 # the namespace ate-system. Upstream's manifests, vendored from the pinned
 # release by scripts/vendor-substrate.sh, with upstream's images by digest:
@@ -425,6 +425,9 @@ patches:
             imagePullSecrets:
               - name: [[ .ImagePullSecret ]]
 [[- end ]]
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # Agent Substrate runs only where the operator's preflight found the cluster able
 # to host it, with the platform's own stores and the registry inside the

@@ -1,5 +1,5 @@
-[[- $backups := and .Stores .Backup.Bucket .Copies.Recipients -]]
-[[- if and .Stores (or .Registry $backups .MediaStore) -]]
+[[- $backups := and .Stores (not .ObjectStore.Provider) .Backup.Bucket .Copies.Recipients -]]
+[[- if and .Stores (not .ObjectStore.Provider) (or .Registry $backups .MediaStore) -]]
 # =============================================================================
 # infrared-stores: the stores' credentials, each one handed out by name.
 # =============================================================================
@@ -171,6 +171,9 @@ spec:
         key: seaweedfs-s3-storage-reader
         property: AWS_SECRET_ACCESS_KEY
 [[- end ]]
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The stores' credentials are handed out only to the registry inside the
 # cluster, with the platform's own stores: no store.

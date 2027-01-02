@@ -1,4 +1,4 @@
-[[- if and .Stores (or .StorePaths .StoresMigration) -]]
+[[- if and .Stores (not .ObjectStore.Provider) (or .StorePaths .StoresMigration) -]]
 #!/bin/bash
 # =============================================================================
 # store-journal: the stores' applier's way to the Kubernetes API.
@@ -226,6 +226,9 @@ while :; do
   esac
   seq=$((seq + 1))
 done
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The stores' applier is off: no path rules (INFRARED_STORES_POLICIES) and no
 # migration between the stores' layouts, so nothing runs this.

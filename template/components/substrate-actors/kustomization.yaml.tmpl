@@ -1,4 +1,4 @@
-[[- if and .Stores .SubstrateCapable .Registry -]]
+[[- if and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry -]]
 # The namespace of the platform's worker pools on Agent Substrate (the
 # `substrate-actors` Application, wave 23), ate-workers:
 #
@@ -33,6 +33,9 @@ resources:
 [[- if .AgentPool ]]
   - workers.yaml
 [[- end ]]
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # Agent Substrate runs only where the operator's preflight found the cluster able
 # to host it, with the platform's own stores and the registry inside the

@@ -1,4 +1,4 @@
-[[- if .Stores -]]
+[[- if and .Stores (not .ObjectStore.Provider) -]]
 # =============================================================================
 # The consumer seaweedfs: a role and a database of its own.
 # =============================================================================
@@ -40,6 +40,9 @@ spec:
   owner: seaweedfs
   ensure: present
   databaseReclaimPolicy: retain
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The platform's own stores are off (INFRARED_STORES): no database for seaweedfs.
 [[- end ]]

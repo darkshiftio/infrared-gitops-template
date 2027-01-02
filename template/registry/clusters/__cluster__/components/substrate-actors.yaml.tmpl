@@ -2,7 +2,7 @@
 [[- if not $on -]]
 # substrate-actors is left out: the Installation names it among its disabled
 # components (INFRARED_DISABLED_COMPONENTS), so this file holds no objects.
-[[- else if and .Stores .SubstrateCapable .Registry -]]
+[[- else if and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry -]]
 # The namespace of the platform's worker pools on Agent Substrate
 # (components/substrate-actors), ate-workers, with its wait and, where the
 # install names one, its copy of the pull secret. Wave 23, after the control
@@ -63,6 +63,9 @@ spec:
         duration: 10s
         factor: 2
         maxDuration: 3m
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # Agent Substrate runs only where the operator's preflight found the cluster able
 # to host it (SubstrateCapable), with the platform's own stores (INFRARED_STORES)

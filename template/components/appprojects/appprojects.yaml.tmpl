@@ -31,7 +31,11 @@ spec:
     - https://github.com/cloudflare/origin-ca-issuer
     - https://kubernetes-sigs.github.io/external-dns/
 [[- end ]]
-[[- if .Stores ]]
+[[- if and .Stores .ObjectStore.Provider .TenantStores ]]
+    # The tenants' store on this cluster (TenantStores): CloudNativePG's chart.
+    - https://cloudnative-pg.github.io/charts
+[[- end ]]
+[[- if and .Stores (not .ObjectStore.Provider) ]]
     # The platform's own stores (Stores): CloudNativePG's and SeaweedFS's charts.
     - https://cloudnative-pg.github.io/charts
     - https://seaweedfs.github.io/seaweedfs/helm

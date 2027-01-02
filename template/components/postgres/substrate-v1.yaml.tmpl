@@ -1,4 +1,4 @@
-[[- if and .Stores .SubstrateCapable .Registry -]]
+[[- if and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry -]]
 # =============================================================================
 # The consumer substrate_v1: Agent Substrate 1.0's records.
 # =============================================================================
@@ -112,6 +112,9 @@ spec:
     - name: substrate
       owner: substrate_v1_owner
       ensure: present
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # Agent Substrate runs only where the operator's preflight found the cluster able
 # to host it, with the platform's own stores and the registry inside the

@@ -2,7 +2,7 @@
 [[- if not $on -]]
 # postgres is left out: the Installation names it among its disabled
 # components (INFRARED_DISABLED_COMPONENTS), so this file holds no objects.
-[[- else if .Stores -]]
+[[- else if and .Stores (not .ObjectStore.Provider) -]]
 # The platform's one Postgres (components/postgres): a CloudNativePG Cluster of
 # one instance in the namespace stores, with a role and a database for each
 # consumer. Wave 17, after CloudNativePG (16).
@@ -45,6 +45,9 @@ spec:
         duration: 10s
         factor: 2
         maxDuration: 3m
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The platform's one Postgres runs only with its own stores (the operator's
 # INFRARED_STORES), so this file holds no objects.

@@ -1,4 +1,4 @@
-[[- if and .NetworkPolicies .Stores .SubstrateCapable .Registry -]]
+[[- if and .NetworkPolicies .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry -]]
 # =============================================================================
 # The network fence (INFRARED_NETWORK_POLICIES, infrared-docs-internal ADR 0066
 # D1; README "The network fence"): Substrate's namespace, but its API and its
@@ -29,6 +29,9 @@ spec:
                 operator: DoesNotExist
               - key: infrared.darkshift.io/zone
                 operator: DoesNotExist
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The network fence is off (INFRARED_NETWORK_POLICIES), or Agent Substrate is not
 # rendered here: this file holds no objects.

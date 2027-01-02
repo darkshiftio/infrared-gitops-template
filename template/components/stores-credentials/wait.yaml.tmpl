@@ -1,5 +1,5 @@
-[[- $backups := and .Stores .Backup.Bucket .Copies.Recipients -]]
-[[- if and .Stores (or .Registry $backups .MediaStore) -]]
+[[- $backups := and .Stores (not .ObjectStore.Provider) .Backup.Bucket .Copies.Recipients -]]
+[[- if and .Stores (not .ObjectStore.Provider) (or .Registry $backups .MediaStore) -]]
 # =============================================================================
 # Before the store: External Secrets' webhook, and SeaweedFS's S3 gateway.
 # =============================================================================
@@ -138,6 +138,9 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The stores' credentials are handed out only to the registry inside the
 # cluster, with the platform's own stores: nothing to wait for.

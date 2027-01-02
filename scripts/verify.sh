@@ -4019,6 +4019,78 @@ for c in zot builds substrate-actors; do
   fi
 done
 
+# --- The objects outside the cluster (ObjectStore) --------------------------------------
+# ObjectStore (the chart's stores.objectStore) with the provider gcs keeps the
+# stores' objects in two buckets on Google Cloud Storage: on everything that
+# needs SeaweedFS or the platform's Postgres (Substrate, the copies, a restore,
+# the bucket media, the applier, the stores' security, the fence, on GKE's
+# nodes), none of them renders, no wait names them, no object reads an S3 key,
+# and Zot's driver is gcs. The tenants' store alone brings CloudNativePG back.
+# An install without the field renders as before (every variant above).
+os_json='{"ObjectStore": {"Provider": "gcs", "Registry": "acme-registry", "Media": "acme-media"}}'
+yq -p json -o json '. + '"$os_json"' + {"SubstrateCapable": true, "MediaStore": "objectStore", "StorePaths": true, "StoresMigration": true,
+    "StoresSecurity": true, "NetworkPolicies": true} | .Restore = {"Point": "'"$restore_point"'", "Artifact": "'"$restore_point"'.irbackup"}' \
+  "$work/gcs-gke.json" >"$work/objects.json"
+yq -p json -o json '. + {"TenantStores": true}' "$work/objects.json" >"$work/objects-tenants.json"
+yq -p json -o json '. + {"StoresOrgLayout": true}' "$work/objects.json" >"$work/objects-layout.json"
+for v in objects objects-tenants objects-layout; do
+  "$work/render" -out "$work/$v" -cluster demo-ob -flavor k3s -build-registry "$zot_registry" -data "$work/$v.json" >/dev/null
+done
+ob_reg="$work/objects/registry/clusters/demo-ob/components"
+left=""
+for a in seaweedfs postgres cloudnative-pg stores-credentials stores-restore substrate-crds substrate-podcert substrate substrate-actors; do
+  while IFS= read -r f; do holds_objects "$f" && left="$left ${f#"$work/objects/"}"; done \
+    < <(echo "$ob_reg/$a.yaml"; [ ! -d "$work/objects/components/$a" ] || find "$work/objects/components/$a" -name '*.yaml' ! -name kustomization.yaml)
+done
+[ -z "$left" ] && holds_objects "$ob_reg/zot.yaml" \
+  && ok "objects: no SeaweedFS, Postgres, CloudNativePG, stores' credentials, copy, restore or Substrate, and Zot is there" \
+  || bad "objects: what the cloud's object store replaces still renders, or Zot does not:$left"
+# No object names what is not there: comments aside, no file of the repo does,
+# but the lease lanes and the metrics' rules, which every install has.
+named="$(find "$work/objects" -name '*.yaml' ! -path '*/components/api-priority/*' ! -name 'victoria-metrics-k8s-stack.yaml' ! -path '*/components/argocd/*' \
+  -exec grep -lE '^[^#]*(seaweedfs|postgres-rw|restore-stores|infrared-stores|zot-s3|AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)|namespace: stores)' {} + || true)"
+[ -z "$named" ] && ok "objects: nothing waits for the stores, reads an S3 key or names the namespace stores" \
+  || bad "objects: still named: ${named//"$work/objects/"/}"
+ob_want='{"name":"gcs","rootdirectory":"/zot","bucket":"acme-registry"}'
+ob_driver() { zb_config "$1" | jq -c '.storage.storageDriver'; }
+[ "$(ob_driver "$work/objects")" = "$ob_want" ] && [ "$(ob_driver "$work/objects-layout")" = "$ob_want" ] \
+  && [ "$(zb_config "$work/objects" | jq -c -S 'del(.storage.storageDriver)')" = "$(zb_config "$work/gcs-gke" | jq -c -S 'del(.storage.storageDriver)')" ] \
+  && ok "objects: Zot's driver is gcs on the registry bucket under /zot, in the org layout too, with no endpoint and no key, and the rest of zot-base is as before, dedupe off" \
+  || bad "objects: zot-base's driver is $(ob_driver "$work/objects"), in the org layout $(ob_driver "$work/objects-layout"), or the rest of its config changed"
+[ "$(sel "$ob_reg/zot.yaml" "$zv | .env // \"none\"")" = none ] \
+  && [ "$(sel "$ob_reg/zot.yaml" "$zv | .podAnnotations[\"infrared.darkshift.io/storage-root\"]")" = gs://acme-registry/zot ] \
+  && [ "$(sel "$work/objects/components/zot/wait.yaml" 'select(.kind == "Job") | .metadata.name')" = zot-config-wait ] \
+  && [ "$(sel "$work/objects/components/zot/wait.yaml" 'select(.kind == "Job") | .spec.template.spec.containers[0].env[] | select(.name == "WAIT_SECRETS") | .value')" = "registry/zot-config registry/zot-auth" ] \
+  && ok "objects: Zot reads no key from its environment, its pod names its bucket, and it waits for the operator's two Secrets alone" \
+  || bad "objects: Zot's environment, its annotation or its wait is wrong"
+[ "$(yq -o json -I0 '.spec.sources[0].helm.valuesObject.stores' "$ob_reg/infrared.yaml")" \
+    = '{"enabled":true,"objectStore":{"provider":"gcs","buckets":{"registry":"acme-registry","media":"acme-media"}}}' ] \
+  && ok "objects: the infrared Application carries stores.objectStore" \
+  || bad "objects: the infrared Application carries stores $(yq -o json -I0 '.spec.sources[0].helm.valuesObject.stores' "$ob_reg/infrared.yaml")"
+ob_changed="$(d3_diff "$work/objects" "$work/objects-tenants")"
+ob_cnpg=registry/clusters/demo-ob/components/cloudnative-pg.yaml
+grep -qw "$ob_cnpg" <<<"$ob_changed" && ! grep -qE 'components/(postgres|seaweedfs)' <<<"$ob_changed" \
+  && [ "$(sel "$work/objects-tenants/$ob_cnpg" '.spec.sources[].chart')" = cloudnative-pg ] \
+  && grep -q 'https://cloudnative-pg.github.io/charts' <<<"$(sel "$work/objects-tenants/components/appprojects/appprojects.yaml" 'select(.metadata.name == "platform") | .spec.sourceRepos[]')" \
+  && ! grep -qE 'cloudnative-pg|seaweedfs' <<<"$(sel "$work/objects/components/appprojects/appprojects.yaml" 'select(.metadata.name == "platform") | .spec.sourceRepos[]')" \
+  && ok "objects-tenants: the tenants' store alone brings CloudNativePG back, and the project platform its chart's repository" \
+  || bad "objects-tenants: CloudNativePG or its repository is wrong: $ob_changed"
+if kubectl kustomize "$work/objects/components/zot" >"$work/objects-zot.yaml" \
+  && kubeconform -strict -ignore-missing-schemas -summary "$work/objects-zot.yaml" >/dev/null; then
+  ok "objects: components/zot builds and passes kubeconform"
+else
+  bad "objects: components/zot does not build or pass kubeconform"
+fi
+# The ServiceAccount the bucket's grant names is the one Zot's chart makes.
+if helm template zot zot --repo https://zotregistry.dev/helm-charts --version "$(sel "$ob_reg/zot.yaml" '.spec.sources[] | select(.chart == "zot") | .targetRevision')" \
+    -n registry -f <(yq "$zv" "$ob_reg/zot.yaml") >"$work/objects-zot-chart.yaml" 2>/dev/null; then
+  [ "$(sel "$work/objects-zot-chart.yaml" 'select(.kind == "Deployment") | .spec.template.spec.serviceAccountName')" = zot ] \
+    && ok "objects: Zot's pod runs as the ServiceAccount registry/zot, which the bucket's grant names" \
+    || bad "objects: Zot's pod runs as another ServiceAccount than registry/zot"
+else
+  echo "skip: Zot's chart could not be fetched; its ServiceAccount's name is not checked"
+fi
+
 # --- The stores' applier (ADR 0087 D5 to D7, D10) ---------------------------------------
 # StorePaths (the operator's INFRARED_STORES_POLICIES, the chart's
 # stores.policies.enabled) and StoresMigration (a migration between the stores'

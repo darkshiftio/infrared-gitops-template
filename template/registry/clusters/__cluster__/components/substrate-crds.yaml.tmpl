@@ -2,7 +2,7 @@
 [[- if not $on -]]
 # substrate-crds is left out: the Installation names it among its disabled
 # components (INFRARED_DISABLED_COMPONENTS), so this file holds no objects.
-[[- else if and .Stores .SubstrateCapable .Registry -]]
+[[- else if and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry -]]
 # Agent Substrate 1.0, the agent runtime, arrives in four Applications, waves
 # 20 to 23, each labelled infrared.darkshift.io/layer: agent-runtime:
 #
@@ -59,6 +59,9 @@ spec:
         duration: 10s
         factor: 2
         maxDuration: 3m
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # Agent Substrate runs only where the operator's preflight found the cluster able
 # to host it (SubstrateCapable), with the platform's own stores (INFRARED_STORES)

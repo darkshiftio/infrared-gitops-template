@@ -258,6 +258,15 @@ split): handed only when the install sets it, since unset is runner.image. */]]
             # On the cluster's one node (INFRARED_STORES_SINGLE_NODE).
             singleNode: true
 [[- end ]]
+[[- with .ObjectStore ]][[ if .Provider ]]
+            # Their objects are in the cloud's own object store
+            # (INFRARED_OBJECT_STORE_PROVIDER), reached with no key.
+            objectStore:
+              provider: [[ .Provider | quote ]]
+              buckets:
+                registry: [[ .Registry | quote ]]
+                media: [[ .Media | quote ]]
+[[- end ]][[ end ]]
 [[- end ]]
 [[- if or .NetworkPolicies .RegistryPulls .StoresSecurity .TenantPods .TenantQuotas .AdmissionPolicies .DenyLogging .ArgoCDRestrictDefaultProject .ArgoCDOrgClusterMemory .BuildCaps .TenantStorage ]]
 [[- if .NetworkPolicies ]]

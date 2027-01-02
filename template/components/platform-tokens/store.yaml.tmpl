@@ -1,6 +1,6 @@
 [[- $ci := index .Images "code-index" ]][[ $codeIndex := and .ImageRegistry (or $ci.Tag $ci.Digest) ]][[ $codeIndexPull := and $codeIndex .ImagePullSecret ]]
 [[- $vm := true ]][[ range .Disabled ]][[ if eq . "victoria-metrics-k8s-stack" ]][[ $vm = false ]][[ end ]][[ end ]][[ $alertsSlack := and .AlertsSlack $vm ]]
-[[- if (or (eq .Edge "gateway") (and .Stores .Backup.Bucket) (and .Stores .SubstrateCapable .Registry .ImagePullSecret) $codeIndex $alertsSlack) -]]
+[[- if (or (eq .Edge "gateway") (and .Stores (not .ObjectStore.Provider) .Backup.Bucket) (and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry .ImagePullSecret) $codeIndex $alertsSlack) -]]
 # =============================================================================
 # infrared-platform: the one place the platform's tokens are read from.
 # =============================================================================
@@ -32,7 +32,7 @@
 #                          (its origin certificate, edge-domain)
 [[- end ]]
 [[- end ]]
-[[- if and .Stores .Backup.Bucket ]]
+[[- if and .Stores (not .ObjectStore.Provider) .Backup.Bucket ]]
 #   backup-access-key-id   stores/postgres-backup (Postgres's backups) and
 #   backup-secret-access-key  stores/seaweedfs-backup (the buckets' copies)
 [[- end ]]
@@ -49,7 +49,7 @@
 #   alerts-slack-webhook   monitoring/infrared-alerts-slack (Slack's incoming
 #                          webhook, for Alertmanager's receiver slack)
 [[- end ]]
-[[- if and .Stores .SubstrateCapable .Registry .ImagePullSecret ]]
+[[- if and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry .ImagePullSecret ]]
 #
 # It also reads the install's pull secret, [[ .ImagePullSecret ]], which Agent Substrate's
 # namespaces copy whole: they pull its images with it in
@@ -72,7 +72,7 @@ metadata:
   name: platform-tokens-reader
   namespace: [[ .InfraredNamespace ]]
 ---
-# get on the one Secret[[ if or (and .Stores .SubstrateCapable .Registry .ImagePullSecret) $codeIndexPull ]] and the pull secret[[ end ]], nothing else.
+# get on the one Secret[[ if or (and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry .ImagePullSecret) $codeIndexPull ]] and the pull secret[[ end ]], nothing else.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -81,7 +81,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["infrared-platform-tokens"[[ if or (and .Stores .SubstrateCapable .Registry .ImagePullSecret) $codeIndexPull ]], [[ .ImagePullSecret | quote ]][[ end ]]]
+    resourceNames: ["infrared-platform-tokens"[[ if or (and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry .ImagePullSecret) $codeIndexPull ]], [[ .ImagePullSecret | quote ]][[ end ]]]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -114,10 +114,10 @@ spec:
 [[- end ]]
         - envoy-gateway-system
 [[- end ]]
-[[- if and .Stores .Backup.Bucket ]]
+[[- if and .Stores (not .ObjectStore.Provider) .Backup.Bucket ]]
         - stores
 [[- end ]]
-[[- if and .Stores .SubstrateCapable .Registry .ImagePullSecret ]]
+[[- if and .Stores (not .ObjectStore.Provider) .SubstrateCapable .Registry .ImagePullSecret ]]
         - podcertificate-controller-system
         - ate-system
         - ate-workers

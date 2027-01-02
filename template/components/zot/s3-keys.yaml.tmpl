@@ -1,4 +1,4 @@
-[[- if and .Stores .Registry -]]
+[[- if and .Stores (not .ObjectStore.Provider) .Registry -]]
 # Zot's S3 keys: the S3 identity `registry` (Read, Write, List and Tagging on
 # the bucket registry, and nothing else), whose keys SeaweedFS keeps in the
 # Secret stores/seaweedfs-s3-registry. They are copied through the
@@ -35,6 +35,9 @@ spec:
       remoteRef:
         key: seaweedfs-s3-registry
         property: AWS_SECRET_ACCESS_KEY
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The registry inside the cluster runs only with a registry address and the
 # platform's own stores: no S3 keys to copy.

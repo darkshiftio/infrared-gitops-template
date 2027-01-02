@@ -1,4 +1,4 @@
-[[- if and .Stores .Backup.Bucket .Copies.Recipients -]]
+[[- if and .Stores (not .ObjectStore.Provider) .Backup.Bucket .Copies.Recipients -]]
 # =============================================================================
 # The roles the backup dumps the platform's Postgres as, every hour.
 # =============================================================================
@@ -41,6 +41,9 @@ spec:
       remoteRef:
         key: postgres-substrate
         property: password
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # No age recipient is set (spec.backup.recipients), or there are no stores or
 # backup bucket: the Infrared operator makes no backup, so no role to copy.

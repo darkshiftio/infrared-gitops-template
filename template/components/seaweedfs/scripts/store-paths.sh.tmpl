@@ -1,4 +1,4 @@
-[[- if and .Stores (or .StorePaths .StoresMigration) -]]
+[[- if and .Stores (not .ObjectStore.Provider) (or .StorePaths .StoresMigration) -]]
 #!/bin/bash
 # =============================================================================
 # store-paths: the stores' applier (infrared-docs-internal ADR 0087 D5 to D7,
@@ -1813,6 +1813,9 @@ rc=0
 apply_paths || rc=1
 apply_moves || rc=1
 exit "$rc"
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # The stores' applier is off: no path rules (INFRARED_STORES_POLICIES) and no
 # migration between the stores' layouts, so nothing runs this.

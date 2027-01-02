@@ -1,4 +1,4 @@
-[[- if and .Stores .Backup.Bucket .PostgresArchive.Enabled -]]
+[[- if and .Stores (not .ObjectStore.Provider) .Backup.Bucket .PostgresArchive.Enabled -]]
 # =============================================================================
 # The Barman Cloud plugin's certificates.
 # =============================================================================
@@ -64,9 +64,12 @@ spec:
     - client auth
   privateKey:
     rotationPolicy: Always
-[[- else if and .Stores .Backup.Bucket -]]
+[[- else if and .Stores (not .ObjectStore.Provider) .Backup.Bucket -]]
 # No WAL archive (spec.backup.postgres.archive, off by default): no plugin, no
 # certificates.
+[[- else if .ObjectStore.Provider -]]
+# Left out: the stores' objects are outside the cluster (stores.objectStore), so
+# this file holds no objects.
 [[- else -]]
 # Backups are off (INFRARED_BACKUP): no plugin, no certificates.
 [[- end ]]

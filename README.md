@@ -74,6 +74,7 @@ Every `.tmpl` is executed against this value (JSON names equal Go names):
 | `.SubstrateCapable` | `false` | the operator's preflight: whether the cluster can host Agent Substrate. With `.Stores` and `.Registry` too, the template runs Substrate (see "Agent Substrate"); while it is false, or either of those is unset, the template leaves Substrate out |
 | `.Stores` | `false` \| `true` | the operator's `INFRARED_STORES`: `true` renders the platform's own stores, CloudNativePG with one Postgres Cluster and SeaweedFS (see "The stores"), and on k3s keeps VMSingle's metrics on an `emptyDir` (see "Metrics with the stores") |
 | `.StoresSingleNode` | `false` \| `true` | the operator's `INFRARED_STORES_SINGLE_NODE` (chart value `stores.singleNode`): with `.Stores`, SeaweedFS runs on the cluster's one node, one server of each kind, every file written once (see "The stores"). `false` spreads it over three nodes as before; without `.Stores` it changes nothing |
+| `.ObjectStore` | absent, or `{"Provider": "gcs", "Registry": "acme-registry", "Media": "acme-media"}` | the operator's `INFRARED_OBJECT_STORE_PROVIDER`, `INFRARED_OBJECT_STORE_BUCKET_REGISTRY` and `INFRARED_OBJECT_STORE_BUCKET_MEDIA` (chart values `stores.objectStore.*`): with `.Stores`, which it needs, where the stores' objects are. Empty, the default, renders the files as before, SeaweedFS in the cluster; `gcs` keeps them in two buckets on Google Cloud Storage (see "The objects outside the cluster"). Both buckets are required with a provider. `s3` is reserved and refused |
 | `.TenantStores` | `false` \| `true` | the operator's `INFRARED_TENANT_STORES` (chart value `operator.tenantStores`, infrared-docs-internal ADR 0120): `true` renders the tenants' store, a Postgres apart from the platform's own for the databases Products' zones ask for, on this cluster with `.Stores` and on each of `.ZoneEdges`' clusters (see "The tenants' store"). `false`, the default, renders the files as before, and the operator leaves the key out |
 | `.Valkey` | absent or `false`, `true` | the operator's `INFRARED_CACHE_VALKEY` (chart value `cache.valkey.enabled`, infrared-docs-internal ADR 0122): `true` renders Valkey, Infrared's API's shared cache, in the namespace `infrared-cache`: one replica with no persistence, bounded by `maxmemory`, behind a password that only the API's namespace gets, and fenced to the API's pods (see "The API's cache"). `false`, the default, renders the files as before, and the operator leaves the key out |
 | `.Backup` | `{"Bucket": "acme-backups", "Provider": "", "Endpoint": "https://us-east-1.linodeobjects.com", "Region": "us-east-1", "Prefix": "", "Credentials": {"Secret": "", "AccessKeyIDKey": "", "SecretKeyKey": "", "Kind": ""}}` | the Installation's `spec.backup.destination`, which the operator seeds from its `INFRARED_BACKUP`: a bucket outside the cluster that the stores are copied to and the backups written to. `.Backup.Provider` is empty, `linode` or `s3` for an S3-compatible bucket with a key, as before the field existed, or `gcs` for Google Cloud Storage, which the cluster's own identities write and read (below). An empty `.Backup.Bucket` turns backups off, and with `.Stores` false there is nothing to copy. `.Backup.Endpoint` is empty for AWS S3; `.Backup.Region` may be empty. `.Backup.Prefix` is the path everything is kept under in the bucket, `<prefix>` below; empty is `.ClusterName`, as before the field existed. `.Backup.Credentials` is where the bucket's key is: the Secret in `.InfraredNamespace` and its two keys, and the credential's kind; each empty field is today's, `infrared-platform-tokens`, `backup-access-key-id`, `backup-secret-access-key` and `accessKey`, and the operator may send those explicitly, which renders the same files. Day one reads no other Secret or kind (`hack/render` refuses them). With `gcs`, `Kind` is `serviceAccount`, or empty for the same, and no key is read or copied: `.Backup.Endpoint` is `https://storage.googleapis.com` or empty, and `.PostgresArchive.Enabled` is refused, since Barman's archive writes through the S3 API with a key |
@@ -121,7 +122,7 @@ The operator's JSON uses camelCase names for the older fields (`clusterName`,
 …) and the Go names for the newer ones (`Edge`, `PlatformDomain`, …);
 encoding/json matches them case-insensitively, so `hack/render -data` reads
 either, and `Backup`'s keys as `INFRARED_BACKUP` spells them (`bucket`, …).
-`hack/render` takes `-stores` (and `-stores-single-node`), `-backup` as JSON and `-disabled` as a JSON
+`hack/render` takes `-stores` (with `-stores-single-node`, and `-object-store` as JSON), `-backup` as JSON and `-disabled` as a JSON
 array, exactly as the operator's environment carries them, `-forge` with
 `-forge-url`, and `-registry`; `-registry-retention` as JSON, as
 `INFRARED_REGISTRY_RETENTION` carries it (camelCase keys); `-copies`,
@@ -330,6 +331,7 @@ set, so a cluster without it renders the same file as before:
 | `.SignInPrivate`, in gateway mode with the previews | `installation.previews.signInPrivate: true` |
 | `.Stores` | `stores.enabled: true` |
 | `.StoresSingleNode`, with `.Stores` | `stores.singleNode: true` |
+| `.ObjectStore`, with a provider | `stores.objectStore` (`provider`, `buckets.registry`, `buckets.media`) |
 | `.Backup.Bucket` (with its `.Endpoint`, `.Region` and `.Prefix` when set) | `backup` (`bucket`, `endpoint`, `region`, `prefix`) |
 | `.Copies.Recipients`, `.Copies.Mirror.Schedule`, `.Copies.Mirror.Retention` and `.PostgresArchive.Enabled`, each that is set | `backup` (`recipients`, `mirror.schedule`, `retention`, `postgres.archive: true`), beside the bucket, or alone |
 | `.Disabled` | `components.disabled`, without `substrate-test-actors` |
@@ -1090,14 +1092,48 @@ The hook also waits for the platform's Postgres to answer before the filers
 start. A new set of identities changes the gateways' annotation
 `infrared.darkshift.io/s3-identities`, so they restart and read it.
 
+### The objects outside the cluster
+
+With `.ObjectStore.Provider` `gcs` the stores are on and their objects are in
+two buckets on Google Cloud Storage, which the install's owner makes; nothing
+here creates a bucket or a grant. Nothing in the cluster holds a key: each
+consumer signs in as its own Kubernetes ServiceAccount (Workload Identity).
+
+| ServiceAccount | `.ObjectStore.Registry` | `.ObjectStore.Media` |
+|---|---|---|
+| `registry/zot` (the name Zot's chart gives it) | read and write | none |
+| `infrared/infrared-api` | list and read | read and write |
+
+- **Zot** uses its driver `gcs`, its repositories under `zot/` in the bucket:
+  `gs://<Registry>/zot/<repository>/...`. The root is `/zot` in the stores' org
+  layout too, unlike on SeaweedFS: Zot puts `/zot` itself where this driver is
+  given no root. `dedupe` stays off, as everywhere. Its garbage collection and
+  retention are as before. Its one wait is for the operator's two Secrets.
+- **Left out**: SeaweedFS with its identities, its hourly copy, its applier
+  (`.StorePaths`, `.StoresMigration`) and its security (`.StoresSecurity`); the
+  platform's Postgres; `stores-credentials`; `stores-restore`, and every wait
+  for it, since a restore finds the objects where they were; and Agent
+  Substrate, whatever the preflight says. Nothing renders in the namespace
+  `stores`.
+- **CloudNativePG** is left out too, unless `.TenantStores` is on: the tenants'
+  store keeps its own gate, and on this cluster it needs the operator.
+- **`.MediaStore`** changes nothing: the API reaches its bucket by itself.
+- **Backups** go to `.Backup` as before. They hold no dump of Postgres, which
+  there is none of, and no copy of the objects: the buckets' own versioning and
+  retention are their owner's.
+
+This is for a new install. Nothing here moves the objects of an install that
+runs SeaweedFS, and its `seaweedfs` and `postgres` Applications have no
+finalizer: turning `.ObjectStore` on there leaves both running and unread.
+
 ### The tenants' store
 
 With `.TenantStores` (infrared-docs-internal ADR 0120) the template runs a second Postgres, `tenant-stores/postgres`,
 for the databases Products' zones ask for (`delivery.zones[].database`). It is apart from the platform's own
 `stores/postgres` on purpose: a tenant's load, a full volume or a fault in it reaches no record of the install.
 
-- **Where.** On this cluster when it runs CloudNativePG for the platform's stores (`.Stores`, and `cloudnative-pg` not
-  disabled): the Application `tenant-stores`, wave 17, in the project `platform`. On each of `.ZoneEdges`' clusters:
+- **Where.** On this cluster when it runs CloudNativePG (`.Stores`, and `cloudnative-pg` not disabled; with
+  `.ObjectStore` it runs there for this store alone): the Application `tenant-stores`, wave 17, in the project `platform`. On each of `.ZoneEdges`' clusters:
   `tenant-stores-<cluster>-cloudnative-pg` (wave 16, CloudNativePG at the version this cluster runs) and
   `tenant-stores-<cluster>` (wave 17), in the project `zone-edges`, which gains the two namespaces and CloudNativePG's
   chart repository. None has the resources finalizer: removing an Application leaves the Cluster and its data.
@@ -1240,6 +1276,9 @@ private address.
 |---|---|
 | `stores-credentials` (wave 19) | ClusterSecretStore `infrared-stores` (Kubernetes provider), which reads the Secrets the stores keep for their consumers in `stores`, each by name, as the ServiceAccount `stores/stores-credentials-reader`; `conditions` admit `registry`, and with Agent Substrate `ate-system` too, for `seaweedfs-s3-ate-snapshots-v1`, `postgres-substrate-v1-owner-user` and `postgres-substrate-v1-readwrite-user`; with `.Copies.Recipients` and a backup bucket, `.InfraredNamespace` too, for the Postgres roles the backup dumps as (`postgres-substrate`), which its ExternalSecret copies there (wave 2, after the store), and then it renders without `.Registry` as well; with `.MediaStore`, `.InfraredNamespace` too, for Infrared's API's keys to the bucket `media` (`infrared-media-s3`, `infrared-storage-reader-s3`, wave 2), and then it renders without `.Registry` or backups as well. A new consumer adds its Secret to the Role and its namespace to the conditions. It waits, in a PreSync hook in `.InfraredNamespace`, for External Secrets' webhook and SeaweedFS's S3 gateway, and never creates `stores`. |
 | `zot` (wave 20) | `components/zot`: the ConfigMap `zot-base`, the ExternalSecret `zot-s3` (the S3 identity `registry`'s keys, from `stores/seaweedfs-s3-registry`) and two waits; and the chart: one replica, `strategy: Recreate`, not root, a read-only root filesystem, and the Service above. |
+
+With `.ObjectStore` the images are in a bucket outside the cluster: there is no `stores-credentials`, no `zot-s3` and no
+wait for SeaweedFS, and what this section says of S3 and its keys does not apply (The objects outside the cluster).
 
 Zot's config and its users are split between the template and the operator:
 
