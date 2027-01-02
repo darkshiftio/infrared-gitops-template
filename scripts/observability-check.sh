@@ -479,7 +479,7 @@ if runs 6; then
       # is read from the metrics stack Application's rendered values, the
       # template's intent as applied; nothing of it is a secret.
       url="$(k -n "${ARGO_NS:-argocd}" get applications.argoproj.io victoria-metrics-k8s-stack -o json 2>/dev/null |
-        jq -r '[.spec.source.helm.valuesObject.alertmanager.config.receivers[]? | select(.name == "infrared-platform") | .webhook_configs[]?.url] | first // ""' 2>/dev/null || true)"
+        jq -r '[((.spec.source // empty), (.spec.sources // [])[]) | .helm.valuesObject.alertmanager.config.receivers[]? | select(.name == "infrared-platform") | .webhook_configs[]?.url] | first // ""' 2>/dev/null || true)"
       path="${url#*://}"
       path="/${path#*/}"
       [ -n "$url" ] || path=""

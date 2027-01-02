@@ -1,0 +1,2349 @@
+# The Fleet dashboard (infrared-docs-internal ADR 0044, P10): every
+# platform's numbers side by side, hosted's own and each Mac's stack
+# that pushes to this store through infrared-api's write path, by the
+# platform label every install carries (the stack's vmagent sets it
+# to the install's name): the plane's own health (targets,
+# writes, buffers), Infrared's API and operator, agent steps
+# (attempts, cost, duration, tokens), the step containers, the Macs'
+# machines, the builders' Claude Code sessions, and the store itself.
+# The series come from the operator, the API, each stack's vmagent
+# and the localred app, named as the plan (localred
+# docs/plan-work-distributor.md, phase 1) says. Its fourth cut, from
+# phase 1's proof on 2026-10-14: a change run's fourteen attempts and a
+# builder session from one Mac beside hosted. Counters use
+# increase_pure, so a platform's first hour counts from its first
+# sample; durations are quantiles over the hour's histogram. Its
+# fifth cut groups by platform where the first four grouped by
+# cluster, which a Mac's stack sets to the same value, and which
+# hosted's own series had alone (localred finding T4).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infrared-fleet-dashboard
+  namespace: monitoring
+  labels:
+    # Grafana's sidecar loads every ConfigMap so labelled in monitoring.
+    grafana_dashboard: "1"
+data:
+  infrared-fleet.json: |
+    {
+      "uid": "infrared-fleet",
+      "title": "Infrared fleet: every platform as one unit",
+      "tags": [
+        "infrared"
+      ],
+      "editable": true,
+      "schemaVersion": 39,
+      "version": 7,
+      "time": {
+        "from": "now-6h",
+        "to": "now"
+      },
+      "timezone": "browser",
+      "refresh": "1m",
+      "graphTooltip": 1,
+      "description": "Every platform of the telemetry plane as one unit (ADR 0044). Seventh cut, 2026-11-09: Sessions, a person's own Claude Code as Infrared records it, from the API's session series (ADR 0071). Sixth cut, 2026-11-05: the agent steps split by model provider, and the model calls the runner forwards, by provider, status, error and latency (ADR 0069). Fifth cut, 2026-10-14: grouped by the platform label, which hosted's own series carry now too. Fourth cut, from the first proof: a change run and a builder session on a Mac, beside hosted.",
+      "templating": {
+        "list": [
+          {
+            "name": "platform",
+            "label": "Platform",
+            "type": "query",
+            "query": {
+              "query": "label_values(up, platform)",
+              "refId": "var"
+            },
+            "definition": "label_values(up, platform)",
+            "multi": true,
+            "includeAll": true,
+            "allValue": ".*",
+            "current": {
+              "text": "All",
+              "value": "$__all"
+            },
+            "refresh": 2,
+            "sort": 1
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "row",
+          "title": "The plane: every platform that sends, and how its writes fare",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "Targets up, by platform",
+          "description": "Scrape targets answering on each platform: on a Mac's stack the API, the operator and the kubelet; on hosted everything its metrics stack scrapes.",
+          "gridPos": {
+            "x": 0,
+            "y": 1,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform) (up{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "Samples per scrape, by platform",
+          "description": "How much each platform sends per scrape round: a rough size of its share of the plane.",
+          "gridPos": {
+            "x": 6,
+            "y": 1,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform) (scrape_samples_scraped{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "Remote writes accepted per minute",
+          "description": "A Mac's vmagent writing to hosted's API; hosted's own vmagent writing to its store.",
+          "gridPos": {
+            "x": 12,
+            "y": 1,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform) (rate(vmagent_remotewrite_requests_total{platform=~\"$platform\", status_code=~\"2.*\"}[5m])) * 60",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 5,
+          "type": "stat",
+          "title": "Buffered on disk, not yet written",
+          "description": "Bytes waiting in a vmagent's disk queue: rises while a Mac cannot reach hosted, drains when it can.",
+          "gridPos": {
+            "x": 18,
+            "y": 1,
+            "w": 6,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform) (vmagent_remotewrite_pending_data_bytes{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "Remote writes per minute, by platform and answer",
+          "description": "2XX is accepted; anything else is the write path refusing (401 a revoked token, 413 too large, 502 the store) or the edge.",
+          "gridPos": {
+            "x": 0,
+            "y": 6,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, status_code) (rate(vmagent_remotewrite_requests_total{platform=~\"$platform\"}[5m])) * 60",
+              "legendFormat": "{{platform}} {{status_code}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "Rows pushed per second, by platform",
+          "description": "Samples leaving each platform's vmagent for the plane.",
+          "gridPos": {
+            "x": 12,
+            "y": 6,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform) (rate(vmagent_remotewrite_rows_pushed_after_relabel_total{platform=~\"$platform\"}[5m]))",
+              "legendFormat": "{{platform}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 8,
+          "type": "row",
+          "title": "Infrared's API: requests, refusals, latency",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 13,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "Requests per minute, by platform and operation",
+          "description": "The fifteen busiest operations, by operation ID.",
+          "gridPos": {
+            "x": 0,
+            "y": 14,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "topk(15, sum by (platform, op) (rate(infrared_api_requests_total{platform=~\"$platform\"}[5m])) * 60)",
+              "legendFormat": "{{platform}} {{op}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 10,
+          "type": "timeseries",
+          "title": "Refusals and errors per minute (4xx, 5xx)",
+          "description": "",
+          "gridPos": {
+            "x": 12,
+            "y": 14,
+            "w": 6,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, status) (rate(infrared_api_requests_total{platform=~\"$platform\", status=~\"4..|5..\"}[5m])) * 60",
+              "legendFormat": "{{platform}} {{status}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 11,
+          "type": "timeseries",
+          "title": "Latency p95, by platform",
+          "description": "",
+          "gridPos": {
+            "x": 18,
+            "y": 14,
+            "w": 6,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.95, sum by (platform, le) (rate(infrared_api_request_duration_seconds_bucket{platform=~\"$platform\"}[5m])))",
+              "legendFormat": "{{platform}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 12,
+          "type": "row",
+          "title": "Infrared's operator: reconciles, queues, memory, active runs",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 22,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 13,
+          "type": "timeseries",
+          "title": "Reconciles per minute, by platform and controller",
+          "description": "",
+          "gridPos": {
+            "x": 0,
+            "y": 23,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, controller) (rate(controller_runtime_reconcile_total{job=~\"infrared|infrared-operator|infrared-api\", platform=~\"$platform\"}[5m])) * 60",
+              "legendFormat": "{{platform}} {{controller}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 14,
+          "type": "timeseries",
+          "title": "Reconcile errors per minute",
+          "description": "",
+          "gridPos": {
+            "x": 8,
+            "y": 23,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, controller) (rate(controller_runtime_reconcile_total{job=~\"infrared|infrared-operator|infrared-api\", platform=~\"$platform\", result=\"error\"}[5m])) * 60",
+              "legendFormat": "{{platform}} {{controller}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 15,
+          "type": "timeseries",
+          "title": "Work queued, by controller",
+          "description": "",
+          "gridPos": {
+            "x": 16,
+            "y": 23,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, name) (workqueue_depth{job=~\"infrared|infrared-operator|infrared-api\", platform=~\"$platform\"})",
+              "legendFormat": "{{platform}} {{name}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 16,
+          "type": "timeseries",
+          "title": "Operator and API memory",
+          "description": "",
+          "gridPos": {
+            "x": 0,
+            "y": 31,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "max by (platform, service) (process_resident_memory_bytes{platform=~\"$platform\", job=~\"infrared|infrared-operator|infrared-api\"})",
+              "legendFormat": "{{platform}} {{service}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 17,
+          "type": "timeseries",
+          "title": "Active runs, by platform, org and workflow",
+          "description": "AgentWorkflowRuns the operator is still driving. Empty until a run exists.",
+          "gridPos": {
+            "x": 12,
+            "y": 31,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, org, workflow) (infrared_runs_active{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}} {{org}} {{workflow}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 18,
+          "type": "row",
+          "title": "Agent steps: attempts, cost, duration, tokens (the operator's step series)",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 38,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 19,
+          "type": "timeseries",
+          "title": "Attempts per hour, by platform, provider and outcome",
+          "description": "",
+          "gridPos": {
+            "x": 0,
+            "y": 39,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, provider, outcome) (increase_pure(infrared_step_attempts_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{provider}} {{outcome}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 42,
+          "type": "timeseries",
+          "title": "Attempts per hour, by role and outcome",
+          "description": "",
+          "gridPos": {
+            "x": 8,
+            "y": 39,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, role, outcome) (increase_pure(infrared_step_attempts_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{role}} {{outcome}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 20,
+          "type": "timeseries",
+          "title": "Cost per hour, by platform, provider and model (USD)",
+          "description": "",
+          "gridPos": {
+            "x": 16,
+            "y": 39,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, provider, model) (increase_pure(infrared_step_cost_usd_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{provider}} {{model}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 21,
+          "type": "timeseries",
+          "title": "Duration p50 and p95 over the last hour, by platform",
+          "description": "",
+          "gridPos": {
+            "x": 0,
+            "y": 47,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.5, sum by (platform, le) (increase_pure(infrared_step_duration_seconds_bucket{platform=~\"$platform\"}[1h])))",
+              "legendFormat": "{{platform}} p50",
+              "refId": "A"
+            },
+            {
+              "expr": "histogram_quantile(0.95, sum by (platform, le) (increase_pure(infrared_step_duration_seconds_bucket{platform=~\"$platform\"}[1h])))",
+              "legendFormat": "{{platform}} p95",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 22,
+          "type": "timeseries",
+          "title": "Tokens per hour, by platform, provider and kind",
+          "description": "",
+          "gridPos": {
+            "x": 12,
+            "y": 47,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, provider, kind) (increase_pure(infrared_step_tokens_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{provider}} {{kind}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 48,
+          "type": "row",
+          "title": "Model calls: every call the runner's proxy forwarded, by provider (the operator's model-call series, ADR 0069)",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 55,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 49,
+          "type": "timeseries",
+          "title": "Calls per hour, by platform, provider and status",
+          "description": "Every model call a step's runner forwarded, by the answer's status: 2xx is answered; 429 is Bedrock throttling (ThrottlingException), 403 a refused call (AccessDeniedException), 5xx the provider.",
+          "gridPos": {
+            "x": 0,
+            "y": 56,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, provider, status) (increase_pure(infrared_model_calls_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{provider}} {{status}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 50,
+          "type": "timeseries",
+          "title": "Errors per hour, by platform, provider and error",
+          "description": "Calls that failed, by the provider's error name (ThrottlingException, AccessDeniedException, ...): a step retries some of these on its own.",
+          "gridPos": {
+            "x": 8,
+            "y": 56,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, provider, error) (increase_pure(infrared_model_calls_total{platform=~\"$platform\", error!=\"\"}[1h]))",
+              "legendFormat": "{{platform}} {{provider}} {{error}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 51,
+          "type": "timeseries",
+          "title": "Average call latency over the last hour, by platform and provider",
+          "description": "Seconds a forwarded call took, summed, over the calls: the hour's average per provider. Bedrock and the Anthropic API side by side where an install runs both.",
+          "gridPos": {
+            "x": 16,
+            "y": 56,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, provider) (rate(infrared_model_call_seconds_total{platform=~\"$platform\"}[1h])) / sum by (platform, provider) (rate(infrared_model_calls_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{provider}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 23,
+          "type": "row",
+          "title": "Step containers: what a runner Job really uses (ir-org-* pods, from the kubelet)",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 64,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 24,
+          "type": "timeseries",
+          "title": "Memory working set, by platform, pod and container",
+          "description": "The number phase 2's templates are sized from.",
+          "gridPos": {
+            "x": 0,
+            "y": 65,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "max by (platform, pod, container) (container_memory_working_set_bytes{platform=~\"$platform\", namespace=~\"ir-org-.*\"})",
+              "legendFormat": "{{platform}} {{pod}} {{container}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 25,
+          "type": "timeseries",
+          "title": "CPU, by platform, pod and container (cores)",
+          "description": "",
+          "gridPos": {
+            "x": 12,
+            "y": 65,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, pod, container) (rate(container_cpu_usage_seconds_total{platform=~\"$platform\", namespace=~\"ir-org-.*\"}[5m]))",
+              "legendFormat": "{{platform}} {{pod}} {{container}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 43,
+          "type": "row",
+          "collapsed": false,
+          "panels": [],
+          "title": "Runner pools: agent steps in VMs on the Macs (the operator's AgentVM series)",
+          "gridPos": {
+            "x": 0,
+            "y": 73,
+            "w": 24,
+            "h": 1
+          }
+        },
+        {
+          "id": 44,
+          "type": "timeseries",
+          "title": "AgentVMs, by platform, template and phase",
+          "description": "Each step a pool takes is one AgentVM: Pending until a pool leases it, Leased, Running, then Succeeded, Failed or Lost.",
+          "gridPos": {
+            "x": 0,
+            "y": 74,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, template, phase) (infrared_agentvm_phase{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}} {{template}} {{phase}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 45,
+          "type": "timeseries",
+          "title": "Lost leases per hour, by platform and pool",
+          "description": "A lease lapses when its Mac stops answering for the time to live, or the node agent gives it back; the step runs again.",
+          "gridPos": {
+            "x": 12,
+            "y": 74,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, pool) (increase_pure(infrared_lease_lost_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{pool}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 46,
+          "type": "timeseries",
+          "title": "Peak memory of an AgentVM, p50 and p95 over the last hour, by template",
+          "description": "What the templates' memory is sized from (the reviewer's 1 GiB, the builder step's 6 GiB).",
+          "gridPos": {
+            "x": 0,
+            "y": 82,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.5, sum by (platform, template, le) (increase_pure(infrared_agentvm_peak_memory_bytes_bucket{platform=~\"$platform\"}[1h])))",
+              "legendFormat": "p50 {{platform}} {{template}}",
+              "refId": "A"
+            },
+            {
+              "expr": "histogram_quantile(0.95, sum by (platform, template, le) (increase_pure(infrared_agentvm_peak_memory_bytes_bucket{platform=~\"$platform\"}[1h])))",
+              "legendFormat": "p95 {{platform}} {{template}}",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 47,
+          "type": "timeseries",
+          "title": "CPU time of an AgentVM, p50 and p95 over the last hour, by template",
+          "description": "CPU seconds a VM used from start to exit, as Apple's runtime counts them.",
+          "gridPos": {
+            "x": 12,
+            "y": 82,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.5, sum by (platform, template, le) (increase_pure(infrared_agentvm_cpu_seconds_bucket{platform=~\"$platform\"}[1h])))",
+              "legendFormat": "p50 {{platform}} {{template}}",
+              "refId": "A"
+            },
+            {
+              "expr": "histogram_quantile(0.95, sum by (platform, template, le) (increase_pure(infrared_agentvm_cpu_seconds_bucket{platform=~\"$platform\"}[1h])))",
+              "legendFormat": "p95 {{platform}} {{template}}",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 26,
+          "type": "row",
+          "title": "Macs: each stack's machine, as the localred app reads it",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 90,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 27,
+          "type": "timeseries",
+          "title": "Machine memory: used and limit",
+          "description": "",
+          "gridPos": {
+            "x": 0,
+            "y": 91,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "max by (platform, machine) (localred_machine_memory_usage_bytes{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}} {{machine}} used",
+              "refId": "A"
+            },
+            {
+              "expr": "max by (platform, machine) (localred_machine_memory_limit_bytes{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}} {{machine}} limit",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 28,
+          "type": "timeseries",
+          "title": "Machine CPU (cores in use)",
+          "description": "",
+          "gridPos": {
+            "x": 8,
+            "y": 91,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, machine) (rate(localred_machine_cpu_usage_seconds_total{platform=~\"$platform\"}[5m]))",
+              "legendFormat": "{{platform}} {{machine}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 29,
+          "type": "timeseries",
+          "title": "Processes in the machine",
+          "description": "",
+          "gridPos": {
+            "x": 16,
+            "y": 91,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "max by (platform, machine) (localred_machine_processes{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}} {{machine}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 30,
+          "type": "timeseries",
+          "title": "Machine network (bytes per second)",
+          "description": "",
+          "gridPos": {
+            "x": 0,
+            "y": 99,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, machine) (rate(localred_machine_network_receive_bytes_total{platform=~\"$platform\"}[5m]))",
+              "legendFormat": "{{platform}} {{machine}} in",
+              "refId": "A"
+            },
+            {
+              "expr": "sum by (platform, machine) (rate(localred_machine_network_transmit_bytes_total{platform=~\"$platform\"}[5m]))",
+              "legendFormat": "{{platform}} {{machine}} out",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "Bps",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 31,
+          "type": "timeseries",
+          "title": "Machine disk (bytes per second)",
+          "description": "",
+          "gridPos": {
+            "x": 12,
+            "y": 99,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, machine) (rate(localred_machine_block_read_bytes_total{platform=~\"$platform\"}[5m]))",
+              "legendFormat": "{{platform}} {{machine}} read",
+              "refId": "A"
+            },
+            {
+              "expr": "sum by (platform, machine) (rate(localred_machine_block_write_bytes_total{platform=~\"$platform\"}[5m]))",
+              "legendFormat": "{{platform}} {{machine}} write",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "Bps",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 32,
+          "type": "row",
+          "title": "Builder sessions: a person's own Claude Code, started by ir local work (metrics only, never events)",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 106,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 33,
+          "type": "timeseries",
+          "title": "Sessions per hour, by platform, role and product",
+          "description": "",
+          "gridPos": {
+            "x": 0,
+            "y": 107,
+            "w": 6,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, role, product) (increase_pure({__name__=~\"claude_code_session_count.*\", platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{role}} {{product}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 34,
+          "type": "timeseries",
+          "title": "Cost per hour, by platform and model (USD)",
+          "description": "",
+          "gridPos": {
+            "x": 6,
+            "y": 107,
+            "w": 6,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, model) (increase_pure({__name__=~\"claude_code_cost_usage.*\", platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{model}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 35,
+          "type": "timeseries",
+          "title": "Tokens per hour, by type",
+          "description": "",
+          "gridPos": {
+            "x": 12,
+            "y": 107,
+            "w": 6,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, type) (increase_pure({__name__=~\"claude_code_token_usage.*\", platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{type}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 36,
+          "type": "timeseries",
+          "title": "Active time per hour, by type (user, cli)",
+          "description": "",
+          "gridPos": {
+            "x": 18,
+            "y": 107,
+            "w": 6,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, type) (increase_pure({__name__=~\"claude_code_active_time.*\", platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{type}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 37,
+          "type": "row",
+          "title": "The plane's home: VictoriaMetrics on infrared-cp-google",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 115,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 38,
+          "type": "timeseries",
+          "title": "Rows ingested per second, by source",
+          "description": "promremotewrite is what the Macs' stacks write through infrared-api; the rest is hosted's own scraping.",
+          "gridPos": {
+            "x": 0,
+            "y": 116,
+            "w": 8,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "sum by (type) (rate(vm_rows_inserted_total{type=~\"promremotewrite|promscrape|prometheus|opentelemetry|vmimport\"}[5m]))",
+              "legendFormat": "{{type}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 39,
+          "type": "timeseries",
+          "title": "Active series (hour cache)",
+          "description": "Read against the store's memory limit: 89,000 on 2026-10-13 before any Mac pushed (TODO 288).",
+          "gridPos": {
+            "x": 8,
+            "y": 116,
+            "w": 8,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "max(vm_cache_entries{type=\"storage/hour_metric_ids\"})",
+              "legendFormat": "active series",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 40,
+          "type": "timeseries",
+          "title": "VMSingle memory: working set and limit",
+          "description": "",
+          "gridPos": {
+            "x": 16,
+            "y": 116,
+            "w": 8,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "max(container_memory_working_set_bytes{namespace=\"monitoring\", container=\"vmsingle\"})",
+              "legendFormat": "working set",
+              "refId": "A"
+            },
+            {
+              "expr": "max(kube_pod_container_resource_limits{namespace=\"monitoring\", container=\"vmsingle\", resource=\"memory\"})",
+              "legendFormat": "limit",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 41,
+          "type": "timeseries",
+          "title": "Telemetry writes through hosted's API, per minute, by platform and the store's answer",
+          "description": "infrared_telemetry_writes_total from hosted's own API, once a Release carries the chart's metrics ports and hosted scrapes itself.",
+          "gridPos": {
+            "x": 0,
+            "y": 123,
+            "w": 24,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, status) (rate(infrared_telemetry_writes_total[5m])) * 60",
+              "legendFormat": "{{platform}} {{status}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 52,
+          "type": "row",
+          "title": "Sessions: a person's own Claude Code as Infrared records it (the API's session series, ADR 0071)",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 131,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 53,
+          "type": "timeseries",
+          "title": "Sessions started per hour, by platform, org and role",
+          "description": "infrared_sessions_total: a Session made by create-session; role is the AgentRole ir local work started it as, empty for one started by hand.",
+          "gridPos": {
+            "x": 0,
+            "y": 132,
+            "w": 6,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, org, role) (increase_pure(infrared_sessions_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{org}} {{role}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 54,
+          "type": "timeseries",
+          "title": "Running now, by platform and org",
+          "description": "infrared_sessions_active: the Sessions in phase Running when the API's registry was read; an org whose telemetry switch is off counts none.",
+          "gridPos": {
+            "x": 6,
+            "y": 132,
+            "w": 6,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, org) (infrared_sessions_active{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}} {{org}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 55,
+          "type": "timeseries",
+          "title": "Cost per hour, by platform and who pays (USD)",
+          "description": "infrared_session_cost_usd_total: Claude Code's own estimate at list prices, as the hooks read it from the transcript; paid_by is plan (the person's own Claude plan) or api.",
+          "gridPos": {
+            "x": 12,
+            "y": 132,
+            "w": 6,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, paid_by) (increase_pure(infrared_session_cost_usd_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{paid_by}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 56,
+          "type": "timeseries",
+          "title": "Commits per hour, conventional or not",
+          "description": "infrared_session_commits_total by conventional: whether each commit's subject is a conventional commit's, as the API judges it.",
+          "gridPos": {
+            "x": 18,
+            "y": 132,
+            "w": 6,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, conventional) (increase_pure(infrared_session_commits_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{conventional}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 57,
+          "type": "timeseries",
+          "title": "Tokens per hour, by kind",
+          "description": "infrared_session_tokens_total: input, output, cache_read and cache_write, as read from the transcript.",
+          "gridPos": {
+            "x": 0,
+            "y": 140,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, kind) (increase_pure(infrared_session_tokens_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{kind}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 58,
+          "type": "timeseries",
+          "title": "Tool calls per hour, by tool",
+          "description": "infrared_session_tool_calls_total: each tool Claude Code called, by its name.",
+          "gridPos": {
+            "x": 8,
+            "y": 140,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, tool) (increase_pure(infrared_session_tool_calls_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{tool}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 59,
+          "type": "timeseries",
+          "title": "Session length per hour, ended sessions (hours)",
+          "description": "infrared_session_seconds_total with outcome ended: how long the sessions that ended ran, start to end, summed over the hour.",
+          "gridPos": {
+            "x": 16,
+            "y": 140,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, org) (increase_pure(infrared_session_seconds_total{outcome=\"ended\", platform=~\"$platform\"}[1h])) / 3600",
+              "legendFormat": "{{platform}} {{org}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "h",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        }
+      ]
+    }

@@ -26,6 +26,11 @@ anything under `template/`.
 - Every Application carries `app.kubernetes.io/part-of: infrared-gitops`, a
   sync wave, `SkipDryRunOnMissingResource=true` and the standard retry block.
   `scripts/verify.sh` enforces it.
+- An Application stays small: Argo CD keeps its whole manifest up to sixteen
+  times in one object, and a cluster stores none past 1.5 MiB. What is large and
+  no value of its chart, such as a dashboard, is a file under
+  `components/<name>/`, read as a second source (README.md, "An Application's
+  size"). `scripts/verify.sh` enforces it.
 - Pin every upstream chart and manifest to an explicit version.
 - `make verify` before every PR. Never apply from CI; this repo holds no
   credentials. AWS work uses the `darkshift` profile only.

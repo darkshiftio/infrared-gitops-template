@@ -1,0 +1,142 @@
+[[- if eq .Edge "gateway" -]]
+# What the edge's Envoy answered, by zone: the VMPodScrape edge-envoy, among the
+# chart's extraObjects, has the series.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infrared-edge-zones-dashboard
+  namespace: monitoring
+  labels:
+    # Grafana's sidecar loads every ConfigMap so labelled in monitoring.
+    grafana_dashboard: "1"
+data:
+  infrared-edge-zones.json: |
+    {
+      "title": "Infrared zones: requests at the edge",
+      "uid": "infrared-edge-zones",
+      "schemaVersion": 39,
+      "time": {
+        "from": "now-24h",
+        "to": "now"
+      },
+      "refresh": "1m",
+      "tags": [
+        "infrared"
+      ],
+      "templating": {
+        "list": [
+          {
+            "name": "datasource",
+            "type": "datasource",
+            "query": "prometheus",
+            "current": {}
+          },
+          {
+            "name": "zone",
+            "type": "query",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${datasource}"
+            },
+            "query": "label_values(envoy_cluster_upstream_rq_total, infrared_zone)",
+            "refresh": 2,
+            "includeAll": true,
+            "multi": true,
+            "current": {
+              "text": "All",
+              "value": "$__all"
+            }
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "timeseries",
+          "title": "Requests per second",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps"
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (infrared_zone) (rate(envoy_cluster_upstream_rq_total{infrared_zone=~\"$zone\"}[5m]))",
+              "legendFormat": "{{infrared_zone}}"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "timeseries",
+          "title": "Server errors (5xx share)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 8
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit"
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (infrared_zone) (rate(envoy_cluster_upstream_rq_xx{infrared_zone=~\"$zone\",envoy_response_code_class=\"5\"}[5m])) / sum by (infrared_zone) (rate(envoy_cluster_upstream_rq_total{infrared_zone=~\"$zone\"}[5m]))",
+              "legendFormat": "{{infrared_zone}}"
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "timeseries",
+          "title": "Latency p95 (ms)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 8
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ms"
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "histogram_quantile(0.95, sum by (infrared_zone, le) (rate(envoy_cluster_upstream_rq_time_bucket{infrared_zone=~\"$zone\"}[5m])))",
+              "legendFormat": "{{infrared_zone}}"
+            }
+          ]
+        }
+      ]
+    }
+[[- else -]]
+# The edge is not a Gateway, so no Envoy counts requests by zone: this file
+# holds no objects.
+[[- end ]]

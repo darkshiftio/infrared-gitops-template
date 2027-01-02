@@ -788,6 +788,24 @@ layers_labelled=0 layers_by_name=0
 
 # holds_objects <file>: true when the YAML file has at least one object.
 holds_objects() { [ -n "$(yq -N -r '.kind // ""' "$1" 2>/dev/null | grep -v '^$' || true)" ]; }
+# fits <variant> <its registry folder>: no Application there outgrows what the
+# cluster stores. etcd takes an object of 1.5 MiB at most, and Argo CD keeps an
+# Application's own manifest in the object once for each sync of its history
+# (ten unless it says fewer) and six times more: as the spec, as what was last
+# applied, as the operation under way, twice in that operation's state, and as
+# what it was compared to. Past the limit Argo CD cannot write down that a sync
+# has ended and starts no other one, while all of it reads as in sync and
+# healthy. 1 MiB leaves a third for what an install adds to this.
+fits() {
+  local most
+  most="$(yq -N -o json -I0 '.' "$2"/registry.yaml "$2"/components/*.yaml \
+    | jq -r 'select(.kind == "Application") | "\(((.spec.revisionHistoryLimit // 10) + 6) * (tojson | utf8bytelength)) \(.metadata.name)"' | sort -rn | head -1)"
+  if [ -n "$most" ] && [ "${most%% *}" -le 1048576 ]; then
+    ok "$1: no Application outgrows what the cluster stores (the largest, ${most#* }, at most $((${most%% *} / 1024)) of 1024 KiB)"
+  else
+    bad "$1: the Application ${most#* } can grow to ${most%% *} bytes, and the cluster stores none past 1.5 MiB: move what is large into files of a second source (README, \"An Application's size\")"
+  fi
+}
 # sel <file> <yq expression>: what the expression yields, one value a line.
 sel() { yq -N -r "$2" "$1" 2>/dev/null || true; }
 # line <file> <yq expression>: the same, joined on one line with spaces; empty
@@ -914,43 +932,61 @@ for v in "${variants[@]}"; do
   fi
   tele_app="$out/registry/clusters/$cluster/components/telemetry.yaml"
   # With the metrics stack on, its values carry Infrared's own scrape (every
-  # Service port named metrics in the Infrared namespace) and the Fleet dashboard.
+  # Service port named metrics in the Infrared namespace), and the files beside
+  # its chart the dashboards.
   vm_app="$out/registry/clusters/$cluster/components/victoria-metrics-k8s-stack.yaml"
+  vm_files="$out/components/victoria-metrics-k8s-stack"
   if [ "$tele_metrics" = true ] && grep -q '^kind: Application' "$vm_app" 2>/dev/null; then
     if grep -q 'kind: VMServiceScrape' "$vm_app" && grep -q 'name: infrared-metrics' "$vm_app" \
-      && grep -q 'name: infrared-fleet-dashboard' "$vm_app" && grep -q '"uid": "infrared-fleet"' "$vm_app"; then
+      && grep -q 'name: infrared-fleet-dashboard' "$vm_files/fleet-dashboard.yaml" && grep -q '"uid": "infrared-fleet"' "$vm_files/fleet-dashboard.yaml"; then
       ok "$variant: the metrics stack scrapes Infrared's metrics ports and carries the Fleet dashboard"
     else
       bad "$variant: the metrics stack lacks Infrared's scrape or the Fleet dashboard"
     fi
+    # The dashboards are files that the Application reads beside its chart, on
+    # the gitops repo's own branch: as values of the chart they stood nine times
+    # in the Application itself (README, "An Application's size").
+    want_files="infrared-fleet-dashboard infrared-installs-dashboard"
+    [ -f "$vm_files/edge-zones-dashboard.yaml" ] && holds_objects "$vm_files/edge-zones-dashboard.yaml" && want_files="infrared-edge-zones-dashboard $want_files"
+    if [ "$(sel "$vm_app" '[.spec.sources[] | (.path // .chart)] | join(" ")')" = "components/victoria-metrics-k8s-stack victoria-metrics-k8s-stack" ] \
+      && [ "$(sel "$vm_app" '.spec.source')" = null ] \
+      && [ "$(sel "$vm_app" '.spec.sources[0] | .repoURL + " " + .targetRevision')" = "$(sel "$out/registry/clusters/$cluster/registry.yaml" '.spec.source | .repoURL + " " + .targetRevision')" ] \
+      && [ -z "$(sel "$vm_app" '.spec.sources[1].helm.valuesObject.extraObjects[] | select(.kind == "ConfigMap") | .metadata.name')" ] \
+      && [ "$(kubectl kustomize "$vm_files" | yq -N -r '.kind + " " + .metadata.namespace + "/" + .metadata.name + " " + .metadata.labels.grafana_dashboard' | sed -n -E 's#^ConfigMap monitoring/(.*) 1$#\1#p' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')" = "$want_files" ] \
+      && [ "$(kubectl kustomize "$vm_files" | grep -c '^kind: ')" = "$(wc -w <<<"$want_files" | tr -d ' ')" ]; then
+      ok "$variant: the metrics stack reads its dashboards ($(wc -w <<<"$want_files" | tr -d ' ')) from files of their own beside its chart"
+    else
+      bad "$variant: the metrics stack's sources or its dashboards' files are wrong: $(sel "$vm_app" '[.spec.sources[] | .repoURL + " " + .targetRevision + " " + (.path // .chart)] | join("; ")'); want $want_files"
+    fi
     # cert-manager's controller, which InfraredCertificateNotRenewed reads
     # (workspace TODO 1487): the certificate's own namespace, three series.
-    if [ "$(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager") | .spec | [.namespaceSelector.matchNames[0], .selector.matchLabels["app.kubernetes.io/component"], .endpoints[0].port, .endpoints[0].honorLabels, .endpoints[0].metricRelabelConfigs[0].action, .endpoints[0].metricRelabelConfigs[0].regex] | join(" ")')" \
+    if [ "$(sel "$vm_app" '.spec.sources[1].helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager") | .spec | [.namespaceSelector.matchNames[0], .selector.matchLabels["app.kubernetes.io/component"], .endpoints[0].port, .endpoints[0].honorLabels, .endpoints[0].metricRelabelConfigs[0].action, .endpoints[0].metricRelabelConfigs[0].regex] | join(" ")')" \
         = "cert-manager controller http-metrics true keep certmanager_certificate_(renewal|expiration)_timestamp_seconds|certmanager_certificate_ready_status" ]; then
       ok "$variant: the metrics stack reads cert-manager's renewal and expiry dates, and nothing else of it"
     else
-      bad "$variant: cert-manager's scrape is missing or wrong: $(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager") | .spec | tojson')"
+      bad "$variant: cert-manager's scrape is missing or wrong: $(sel "$vm_app" '.spec.sources[1].helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager") | .spec | tojson')"
     fi
     # Argo CD's application controller, which InfraredApplicationsNotAtRest
     # reads (workspace TODO 1525): one series, with the Application's own
-    # labels, and without its repository's address or its last operation.
-    if [ "$(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "argocd") | .spec | [.namespaceSelector.matchNames[0], .selector.matchLabels["app.kubernetes.io/name"], .endpoints[0].port, (.endpoints[0].honorLabels | tostring), (.endpoints[0].metricRelabelConfigs[] | .action + " " + .regex)] | join(" ")')" \
-        = "argocd argocd-metrics metrics true keep argocd_app_info labeldrop repo|dest_server|hydrator_status|operation|phase" ] \
+    # labels and the operation that is under way, and without its repository's
+    # address or how the last one ended.
+    if [ "$(sel "$vm_app" '.spec.sources[1].helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "argocd") | .spec | [.namespaceSelector.matchNames[0], .selector.matchLabels["app.kubernetes.io/name"], .endpoints[0].port, (.endpoints[0].honorLabels | tostring), (.endpoints[0].metricRelabelConfigs[] | .action + " " + .regex)] | join(" ")')" \
+        = "argocd argocd-metrics metrics true keep argocd_app_info labeldrop repo|dest_server|hydrator_status|phase" ] \
       && [ "$(yq 'select(.kind == "Service" and .metadata.name == "argocd-metrics") | .metadata.labels["app.kubernetes.io/name"] + " " + .spec.ports[0].name' "$out/components/argocd/install.yaml")" = "argocd-metrics metrics" ]; then
-      ok "$variant: the metrics stack reads whether each Argo CD Application is in sync and healthy, and nothing else of Argo CD"
+      ok "$variant: the metrics stack reads whether each Argo CD Application is in sync, healthy and done syncing, and nothing else of Argo CD"
     else
-      bad "$variant: Argo CD's scrape is missing or wrong: $(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "argocd") | .spec | tojson')"
+      bad "$variant: Argo CD's scrape is missing or wrong: $(sel "$vm_app" '.spec.sources[1].helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "argocd") | .spec | tojson')"
     fi
     # Every series the stack scrapes carries cluster and platform, both the
     # install's name, as a Mac's stack writes them (localred finding T4); a
     # platform the API sets itself (infrared_telemetry_writes_total) is kept,
     # not renamed exported_platform; and the Fleet dashboard groups by platform.
-    fleet_json="$(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.metadata.name == "infrared-fleet-dashboard") | .data["infrared-fleet.json"]')"
+    fleet_json="$(sel "$vm_files/fleet-dashboard.yaml" '.data["infrared-fleet.json"]')"
     # With the Installation's telemetry set, platform is the name the install
     # registered under (ADR 0069 T2); cluster stays the cluster's.
     want_platform="${tele_platform:-$cluster}"
-    if [ "$(sel "$vm_app" '.spec.source.helm.valuesObject.vmagent.spec.externalLabels | .cluster + "," + .platform')" = "$cluster,$want_platform" ] \
-      && [ "$(sel "$vm_app" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "infrared-metrics") | .spec.endpoints[0].honorLabels')" = true ]; then
+    if [ "$(sel "$vm_app" '.spec.sources[1].helm.valuesObject.vmagent.spec.externalLabels | .cluster + "," + .platform')" = "$cluster,$want_platform" ] \
+      && [ "$(sel "$vm_app" '.spec.sources[1].helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "infrared-metrics") | .spec.endpoints[0].honorLabels')" = true ]; then
       ok "$variant: the metrics stack labels its series cluster $cluster and platform $want_platform, and keeps the platform the API sets"
     else
       bad "$variant: the metrics stack does not label its series with cluster $cluster and platform $want_platform, or renames the API's platform"
@@ -962,7 +998,7 @@ for v in "${variants[@]}"; do
     # none with infrared_product, each on this install's own platform; the
     # installs dashboard; the Fleet dashboard's provider split and model-call
     # row; and the stack's own remote write to the plane with a URL alone.
-    vo='.spec.source.helm.valuesObject'
+    vo='.spec.sources[1].helm.valuesObject'
     [ "$(sel "$vm_app" "$vo.vmsingle.spec.extraArgs | [.maxLabelsPerTimeseries, .[\"storage.maxHourlySeries\"], .[\"storage.maxDailySeries\"]] | join(\" \")")" = "40 2000000 5000000" ] \
       && ok "$variant: VMSingle takes at most 40 labels a series, 2,000,000 new series an hour and 5,000,000 a day" \
       || bad "$variant: VMSingle's caps are missing or wrong: $(sel "$vm_app" "$vo.vmsingle.spec.extraArgs | tojson")"
@@ -1170,19 +1206,23 @@ and on (org) last_over_time(infrared_org_info{job=\"infrared-operator\", platfor
     fi
     # Applications Argo CD has not brought to rest for an hour (workspace TODO
     # 1525; README "An install's own alerts"): the hour is each Application's
-    # own, less five minutes, and all of them are one alert. Not an org's, whose
-    # release says so, and not the sync of one a person took off automatic sync.
+    # own, less five minutes, and all of them are one alert. A sync that never
+    # ends is one of them, though what it applied reads as in sync and healthy.
+    # Not an org's, whose release says so, and not the sync of one a person took
+    # off automatic sync.
     app_mine="argocd_app_info{job=\"argocd-metrics\", platform=\"$want_platform\", project!~\"products|org-.+\""
     want_apps="count(count_over_time((max by (name) (
   $app_mine, autosync_enabled=\"true\", sync_status!=\"Synced\"}
   or $app_mine, health_status!~\"Healthy|Suspended\"}
+  or $app_mine, operation!=\"\"}
 ))[1h:1m]) >= 55)"
     apps_rule="$(jq -c '.spec.groups[0].rules[] | select(.alert == "InfraredApplicationsNotAtRest")' <<<"$vmrule_json")"
     if [ "$(jq -r '.expr' <<<"$apps_rule")" = "$want_apps" ] \
       && jq -e --arg p "$want_platform" '(has("for") | not) and (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true"}
           and (.annotations | keys) == ["description", "summary"]
           and (.annotations.summary | startswith("{{ `{{ $value }}` }} of this install"))
-          and (.annotations.description | (split("platform=\\\"" + $p + "\\\"") | length) == 3 and contains("limitk(10, ") and contains("{{ . | label \"name\" }}"))' <<<"$apps_rule" >/dev/null; then
+          and (.annotations.description | (split("platform=\\\"" + $p + "\\\"") | length) == 4 and contains("limitk(10, ") and contains("{{ . | label \"name\" }}")
+            and contains("{{ with (. | label \"operation\") }}"))' <<<"$apps_rule" >/dev/null; then
       ok "$variant: Applications Argo CD has not brought to rest for an hour are one alert on platform $want_platform, an org's Products and what a person holds out of sync left out"
     else
       bad "$variant: the alert on Applications that are not at rest is wrong: $apps_rule"
@@ -1305,8 +1345,8 @@ InfraredWorkstationSaveOverdue 30m max by (org) (last_over_time(infrared_worksta
         bad "$variant: the alert on an image that is not pulled is wrong: $pulled_rule"
       fi
     fi
-    installs_json="$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .data[\"infrared-installs.json\"]")"
-    if [ "$(sel "$vm_app" "$vo.extraObjects[] | select(.kind == \"ConfigMap\" and .metadata.name == \"infrared-installs-dashboard\") | .metadata.namespace + \" \" + .metadata.labels.grafana_dashboard")" = "monitoring 1" ] \
+    installs_json="$(sel "$vm_files/installs-dashboard.yaml" '.data["infrared-installs.json"]')"
+    if [ "$(sel "$vm_files/installs-dashboard.yaml" '.metadata.name + " " + .metadata.namespace + " " + .metadata.labels.grafana_dashboard')" = "infrared-installs-dashboard monitoring 1" ] \
       && jq -e '.uid == "infrared-installs" and .title == "New installs: install to first Bedrock run"' <<<"$installs_json" >/dev/null \
       && jq -e '.templating.list[0] | .name == "platform" and .multi == true and .includeAll == true and .current.value == "$__all"' <<<"$installs_json" >/dev/null \
       && jq -e '[.panels[].targets[]?.expr | select(contains("platform=~\"$platform\"") | not)] | length == 0' <<<"$installs_json" >/dev/null \
@@ -1562,6 +1602,8 @@ InfraredWorkstationSaveOverdue 30m max by (org) (last_over_time(infrared_worksta
     fi
   done
 
+  fits "$variant" "$reg"
+
   # Layers: every Application names its layer with infrared.darkshift.io/layer,
   # one of the layers infrared-api knows, except the root and the ten
   # Applications on main, which keep their files byte for byte and take their
@@ -1603,7 +1645,7 @@ InfraredWorkstationSaveOverdue 30m max by (org) (last_over_time(infrared_worksta
   # Alertmanager's storage and vmagent's stateful mode stay off.
   vm="$reg/components/victoria-metrics-k8s-stack.yaml"
   if holds_objects "$vm"; then
-    vmsingle="$(yq -o json -I0 '.spec.source.helm.valuesObject.vmsingle.spec | {"storage": .storage, "volumes": .volumes}' "$vm")"
+    vmsingle="$(yq -o json -I0 '.spec.sources[1].helm.valuesObject.vmsingle.spec | {"storage": .storage, "volumes": .volumes}' "$vm")"
     vm_size="$(sed -n -E 's/.*-metrics-storage ([^ ]+).*/\1/p' <<<"${extra:-}")"
     if [ -z "$vm_size" ] && [ -n "$data_file" ]; then
       vm_size="$(jq -r '.MetricsStorage // ""' "$data_file")"
@@ -1617,15 +1659,15 @@ InfraredWorkstationSaveOverdue 30m max by (org) (last_over_time(infrared_worksta
       want_vm='{"storage":{"resources":{"requests":{"storage":"'"$vm_size"'"}}},"volumes":null}'
     fi
     [ "$vmsingle" = "$want_vm" ] \
-      && [ "$(yq -r '.spec.source.helm.valuesObject | [(.grafana.persistence.enabled // false), (.alertmanager.spec.storage // "none"), (.vmagent.spec.statefulMode // false), (.vmagent.spec.statefulStorage // "none")] | join(" ")' "$vm")" = "false none false none" ] \
+      && [ "$(yq -r '.spec.sources[1].helm.valuesObject | [(.grafana.persistence.enabled // false), (.alertmanager.spec.storage // "none"), (.vmagent.spec.statefulMode // false), (.vmagent.spec.statefulStorage // "none")] | join(" ")' "$vm")" = "false none false none" ] \
       && ok "$variant: VMSingle's data $([ "$vm_empty" = true ] && echo "on an emptyDir of $vm_size, no claim" || echo "on a $vm_size claim"), and nothing else in the stack asks for one" \
       || bad "$variant: VMSingle's storage is $vmsingle, want $want_vm, or another part of the stack asks for a claim"
     # The metrics' nightly copy: only on Google Cloud with the backup bucket on
     # Google Cloud Storage, a CronJob on VMSingle's node that mounts its claim
     # read-only and writes as its own ServiceAccount under <prefix>/metrics/.
-    mb="$(yq -o json -I0 '[.spec.source.helm.valuesObject.extraObjects[] | select(.metadata.name == "metrics-backup") | .kind] | sort' "$vm")"
+    mb="$(yq -o json -I0 '[.spec.sources[1].helm.valuesObject.extraObjects[] | select(.metadata.name == "metrics-backup") | .kind] | sort' "$vm")"
     if [ "$cloud" = gcp ] && [ "$provider" = gcs ] && [ -n "$backup" ]; then
-      cj="$(yq -o json -I0 '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "CronJob" and .metadata.name == "metrics-backup") | .spec.jobTemplate.spec.template.spec' "$vm")"
+      cj="$(yq -o json -I0 '.spec.sources[1].helm.valuesObject.extraObjects[] | select(.kind == "CronJob" and .metadata.name == "metrics-backup") | .spec.jobTemplate.spec.template.spec' "$vm")"
       [ "$mb" = '["CronJob","ServiceAccount","VMRule"]' ] \
         && [ "$(jq -r '.serviceAccountName + " " + (.volumes[0].persistentVolumeClaim | .claimName + " " + (.readOnly | tostring)) + " " + .affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels["app.kubernetes.io/name"]' <<<"$cj")" = "metrics-backup vmsingle-victoria-metrics-k8s-stack true vmsingle" ] \
         && grep -qF "gcs://$backup/" <<<"$(jq -r '.containers[0].args[0]' <<<"$cj")" \
@@ -1646,7 +1688,7 @@ InfraredWorkstationSaveOverdue 30m max by (org) (last_over_time(infrared_worksta
     # alone and creates, and a script that reads each Secret before it creates
     # one and never deletes, patches or replaces either. No Secret of those
     # names renders.
-    gm_values="$(yq -o json -I0 '.spec.source.helm.valuesObject | {
+    gm_values="$(yq -o json -I0 '.spec.sources[1].helm.valuesObject | {
         "admin": (.grafana.admin // null),
         "env": [.grafana.envValueFrom | to_entries[] | select(.key | test("^GF_METRICS_")) | .key + "=" + .value.secretKeyRef.name + "/" + .value.secretKeyRef.key],
         "ini": (.grafana["grafana.ini"].metrics // null),
@@ -1659,7 +1701,7 @@ InfraredWorkstationSaveOverdue 30m max by (org) (last_over_time(infrared_worksta
     gm_want="$gm_want"'"scrape":["{{ .Values.grafana.service.portName }} grafana-metrics/username grafana-metrics/password"],'
     gm_want="$gm_want"'"hook":["ServiceAccount monitoring PreSync -10","Role monitoring PreSync -10","RoleBinding monitoring PreSync -10","Job monitoring PreSync -9"],'
     gm_want="$gm_want"'"rules":[{"apiGroups":[""],"resources":["secrets"],"resourceNames":["grafana-admin","grafana-metrics"],"verbs":["get"]},{"apiGroups":[""],"resources":["secrets"],"verbs":["create"]}],"secret":[]}'
-    gm_job='.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "Job" and .metadata.name == "grafana-metrics-prepare") | .spec.template.spec'
+    gm_job='.spec.sources[1].helm.valuesObject.extraObjects[] | select(.kind == "Job" and .metadata.name == "grafana-metrics-prepare") | .spec.template.spec'
     gm_sh="$(yq -r "$gm_job | .containers[0].command[2]" "$vm")"
     if [ "$gm_values" = "$gm_want" ] \
       && [ "$(yq -r "$gm_job | .serviceAccountName + \" \" + (.securityContext.runAsNonRoot | tostring)" "$vm")" = "grafana-metrics-prepare true" ] \
@@ -3491,8 +3533,8 @@ fence_built() {
     kubectl kustomize "$dir" >"$out-built/$(basename "$dir").yaml" || bad "$(basename "$out"): kustomize build $dir"
   done
   for app in "$out"/registry/clusters/*/components/*.yaml; do
-    yq -r '.spec.source.helm.valuesObject.extraObjects[]? | select(tag == "!!str") | "---\n" + .' "$app" >>"$out-built/extra-objects.yaml" 2>/dev/null || true
-    yq '.spec.source.helm.valuesObject.extraObjects[]? | select(tag == "!!map") | split_doc' "$app" >>"$out-built/extra-objects.yaml" 2>/dev/null || true
+    yq -r '(.spec.source, .spec.sources[]) | .helm.valuesObject.extraObjects[]? | select(tag == "!!str") | "---\n" + .' "$app" >>"$out-built/extra-objects.yaml" 2>/dev/null || true
+    yq '(.spec.source, .spec.sources[]) | .helm.valuesObject.extraObjects[]? | select(tag == "!!map") | split_doc' "$app" >>"$out-built/extra-objects.yaml" 2>/dev/null || true
     echo "---" >>"$out-built/extra-objects.yaml"
   done
 }
@@ -4213,7 +4255,7 @@ oidc_vm="$work/oidc/registry/clusters/demo-oi/components/victoria-metrics-k8s-st
 oidc_api=http://infrared-api.infrared.svc.cluster.local:8080/v1/oidc
 oidc_role="infrared_platform_role == 'platform-admin' && 'GrafanaAdmin' || infrared_platform_role == 'org-admin' && 'Admin'"
 oidc_role="$oidc_role || infrared_platform_role == 'member' && 'Editor' || infrared_platform_role == 'viewer' && 'Viewer'"
-got="$(yq -o json -I0 '.spec.source.helm.valuesObject.grafana["grafana.ini"]' "$oidc_vm" | jq -S -c .)"
+got="$(yq -o json -I0 '.spec.sources[1].helm.valuesObject.grafana["grafana.ini"]' "$oidc_vm" | jq -S -c .)"
 want="$(jq -S -c -n --arg root "https://grafana.$gw_domain/" --arg auth "https://$gw_host/api/v1/oidc/authorize" \
   --arg api "$oidc_api" --arg role "$oidc_role" '{
     server: {root_url: $root},
@@ -4228,7 +4270,7 @@ want="$(jq -S -c -n --arg root "https://grafana.$gw_domain/" --arg auth "https:/
   || bad "oidc: Grafana's grafana.ini is $got, want $want"
 # Grafana's metrics credential (GF_METRICS_*) is every variant's; the checks
 # on the metrics stack below hold it.
-[ "$(yq -o json -I0 '.spec.source.helm.valuesObject.grafana.envValueFrom | with_entries(select(.key | test("^GF_METRICS_") | not))' "$oidc_vm")" \
+[ "$(yq -o json -I0 '.spec.sources[1].helm.valuesObject.grafana.envValueFrom | with_entries(select(.key | test("^GF_METRICS_") | not))' "$oidc_vm")" \
     = '{"GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET":{"secretKeyRef":{"name":"infrared-oidc-grafana","key":"client-secret"}}}' ] \
   && ok "oidc: the client's secret comes from infrared-oidc-grafana, key client-secret, and is not optional" \
   || bad "oidc: Grafana's envValueFrom is not GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET from infrared-oidc-grafana"
@@ -4239,7 +4281,7 @@ else
 fi
 "$work/render" -out "$work/oidc-ns" -cluster demo -flavor k3s -build-registry "" -namespace ir-test \
   -oidc -grafana-url "$grafana_url" -infrared-host infrared.example.com >/dev/null
-got="$(yq -r '.spec.source.helm.valuesObject.grafana["grafana.ini"]["auth.generic_oauth"] | [.token_url, .api_url, .jwk_set_url] | join(" ")' \
+got="$(yq -r '.spec.sources[1].helm.valuesObject.grafana["grafana.ini"]["auth.generic_oauth"] | [.token_url, .api_url, .jwk_set_url] | join(" ")' \
   "$work/oidc-ns/$vmks_rel")"
 ns_api=http://infrared-api.ir-test.svc.cluster.local:8080/v1/oidc
 [ "$got" = "$ns_api/token $ns_api/userinfo $ns_api/jwks" ] \
@@ -4709,8 +4751,8 @@ for v in "k3s api-priority cert-manager external-secrets infisical kpack victori
     if [ "$name" = cert-manager ]; then
       stack="registry/clusters/$cluster/components/victoria-metrics-k8s-stack.yaml"
       want="$(words "$want $stack")"; rest="its scrape and its alert leave the metrics stack, $rest"
-      [ "$(yq -o json 'del(.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager"))
-        | del(.spec.source.helm.valuesObject.extraObjects[].spec.groups[].rules[] | select(.alert == "InfraredCertificateNotRenewed"))' "$work/$base/$stack")" \
+      [ "$(yq -o json 'del(.spec.sources[1].helm.valuesObject.extraObjects[] | select(.kind == "VMServiceScrape" and .metadata.name == "cert-manager"))
+        | del(.spec.sources[1].helm.valuesObject.extraObjects[].spec.groups[].rules[] | select(.alert == "InfraredCertificateNotRenewed"))' "$work/$base/$stack")" \
         = "$(yq -o json . "$out/$stack")" ] || alone=false
     fi
     if holds_objects "$work/$base/$app" && ! holds_objects "$out/$app" && [ "$changed" = "$want" ] && [ "$alone" = true ] \
@@ -5387,8 +5429,8 @@ changed="$({ diff -rq "$work/k3s" "$work/single-node-k3s" || true; } | tr '\n' '
 # but VMSingle's storage (its objects compared with the storage taken out) and
 # its comments. Unset, every variant above keeps 10Gi (the metrics check), and
 # hack/render refuses a size the operator never hands over.
-vm_storage='.spec.source.helm.valuesObject.vmsingle.spec | {"storage": .storage, "volumes": .volumes}'
-vm_rest='del(.spec.source.helm.valuesObject.vmsingle.spec.storage, .spec.source.helm.valuesObject.vmsingle.spec.volumes)'
+vm_storage='.spec.sources[1].helm.valuesObject.vmsingle.spec | {"storage": .storage, "volumes": .volumes}'
+vm_rest='del(.spec.sources[1].helm.valuesObject.vmsingle.spec.storage, .spec.sources[1].helm.valuesObject.vmsingle.spec.volumes)'
 for base in k3s eks gcs-gke stores-plain; do
   out="$work/metrics-size-$base"
   cluster="$(render_again "$base" "$out" -metrics-storage 40Gi)" || { bad "metrics size: no variant $base"; continue; }
@@ -5440,7 +5482,7 @@ enforced_flags=(-metrics-auth enforced -metrics-auth-issuer "$door_iss" -metrics
 # door_changed <base dir> <dir>: the files that differ, sorted, on one line.
 door_changed() { { diff -rq "$1" "$2" || true; } | sed -E "s#^Files $1/(.*) and .* differ\$#\\1#" | sort | tr '\n' ' ' | sed 's/ $//'; }
 # door_q <dir> <cluster> <yq expression over the Application's values>: one line of JSON.
-door_q() { yq -o json -I0 ".spec.source.helm.valuesObject | $3" "$1/registry/clusters/$2/components/victoria-metrics-k8s-stack.yaml"; }
+door_q() { yq -o json -I0 ".spec.sources[1].helm.valuesObject | $3" "$1/registry/clusters/$2/components/victoria-metrics-k8s-stack.yaml"; }
 # gcs-gke with the fence: hack/render takes -network-policies beside -data only
 # from the file, as the operator hands it over.
 yq -p json -o json '. + {"NetworkPolicies": true}' "$work/gcs-gke.json" >"$work/gcs-gke-fence.json"
@@ -5587,7 +5629,7 @@ for pair in "k3s alerts-slack demo" "gateway alerts-slack-gw demo-gw" "alerts-sl
 done
 # slack_q <dir> <cluster> <jq expression over Alertmanager's values>: one line of JSON.
 slack_q() {
-  yq -o json -I0 '.spec.source.helm.valuesObject.alertmanager' "$1/registry/clusters/$2/components/victoria-metrics-k8s-stack.yaml" | jq -c "$3"
+  yq -o json -I0 '.spec.sources[1].helm.valuesObject.alertmanager' "$1/registry/clusters/$2/components/victoria-metrics-k8s-stack.yaml" | jq -c "$3"
 }
 gw_incidents="https://$gw_host/incidents?org=demo-org"
 want_slack_routes='["none","none","none","none","none","none","slack infrared_slack=\"true\" continue=true repeat=24h","infrared-platform infrared_slack=\"true\" continue=false repeat=-","infrared-platform namespace=~\"ir-org-.+\",infrared_product=\"\" continue=false repeat=-"]'
@@ -5610,7 +5652,7 @@ else
   bad "Slack: routes $got_slack_routes, want $want_slack_routes; receiver $got_slack_rcv, want $want_slack_rcv; spec $got_slack_spec, want $want_slack_spec"
 fi
 want_slack_es='{"name":"infrared-alerts-slack","namespace":"monitoring","store":"ClusterSecretStore/infrared-platform","target":"infrared-alerts-slack Owner Retain","data":[{"secretKey":"url","remoteRef":{"key":"infrared-platform-tokens","property":"alerts-slack-webhook"}}]}'
-got_slack_es="$(yq -o json -I0 '[.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "ExternalSecret")]' \
+got_slack_es="$(yq -o json -I0 '[.spec.sources[1].helm.valuesObject.extraObjects[] | select(.kind == "ExternalSecret")]' \
   "$work/alerts-slack-gw/registry/clusters/demo-gw/components/victoria-metrics-k8s-stack.yaml" \
   | jq -c '.[] | {"name": .metadata.name, "namespace": .metadata.namespace, "store": (.spec.secretStoreRef.kind + "/" + .spec.secretStoreRef.name),
       "target": (.spec.target.name + " " + .spec.target.creationPolicy + " " + .spec.target.deletionPolicy), "data": .spec.data}')"
@@ -5658,17 +5700,17 @@ fi
 # and every series name their queries hold.
 fleet_names="$work/fleet-names.txt"
 tele_stack="$work/telemetry-metrics/registry/clusters/demo-te/components/victoria-metrics-k8s-stack.yaml"
-plane_rules="$(sel "$tele_stack" '.spec.source.helm.valuesObject.vmagent.additionalRemoteWrites[0].inlineUrlRelabelConfig | tojson')"
+plane_rules="$(sel "$tele_stack" '.spec.sources[1].helm.valuesObject.vmagent.additionalRemoteWrites[0].inlineUrlRelabelConfig | tojson')"
 plane_re() { jq -r --argjson i "$1" '.[$i].regex | if type == "array" then join("|") else . end' <<<"$plane_rules"; }
 plane_family() { plane_re "$1" | sed -E 's/^[^;]*;//'; }
 plane_infrared="$(plane_re 0)|$(plane_family 1)"
 plane_up="$(plane_re 2)"
 plane_vmagent="$(plane_family 3)"
 plane_container="$(plane_re 4 | sed -E 's/;.*$//')"
-dashboards() { sel "$1" '.spec.source.helm.valuesObject.extraObjects[] | select(.kind == "ConfigMap" and .metadata.labels.grafana_dashboard == "1") | .data[]'; }
-dashboard_uids="$({ dashboards "$tele_stack"; dashboards "$work/gateway/registry/clusters/demo-gw/components/victoria-metrics-k8s-stack.yaml"; } | jq -r '.uid' | sort -u | tr '\n' ' ' | sed 's/ $//')"
+dashboards() { sel "$work/$1-built/victoria-metrics-k8s-stack.yaml" 'select(.kind == "ConfigMap" and .metadata.labels.grafana_dashboard == "1") | .data[]'; }
+dashboard_uids="$({ dashboards telemetry-metrics; dashboards gateway; } | jq -r '.uid' | sort -u | tr '\n' ' ' | sed 's/ $//')"
 if [ "$dashboard_uids" = "infrared-edge-zones infrared-fleet infrared-installs" ] \
-  && { dashboards "$tele_stack"; dashboards "$work/gateway/registry/clusters/demo-gw/components/victoria-metrics-k8s-stack.yaml"; } \
+  && { dashboards telemetry-metrics; dashboards gateway; } \
     | jq -r '[.. | objects | select(has("expr")) | .expr | strings] | .[] | gsub("[\\n\\t]"; " ")' \
     | { grep -oE '(^|[^a-zA-Z0-9_:$])[a-zA-Z_:][a-zA-Z0-9_:]*[[:space:]]*[{[]' || true; } \
     | sed -E 's/^[^a-zA-Z_:]//; s/[[:space:]]*[{[]$//' | LC_ALL=C sort -u >"$fleet_names" \
@@ -5734,21 +5776,21 @@ if [ "$dashboard_uids" = "infrared-edge-zones infrared-fleet infrared-installs" 
     && ok "telemetry-metrics: the stack's write to the plane leaves the rest of what it scrapes behind" \
     || bad "telemetry-metrics: the stack's write to the plane would leak, or lose:$leaked"
 else
-  bad "dashboards: could not read every dashboard's queries from the metrics stack's renders (uids: $dashboard_uids)"
+  bad "dashboards: could not read every dashboard's queries from the files beside the metrics stack's chart (uids: $dashboard_uids)"
 fi
 # With a telemetry URL and without one, the same Data otherwise (ADR 0069 T8),
 # with a registry so that its alert is among the rules: the stack differs in the
 # remote write (its URL shown on vmagent's own series), the platform name
 # (vmagent's label and the platform rules' selectors, their groups' filter and
 # the store queries of their Slack text) and the writes-failing rule alone.
-# Text first, comments aside: the 80 lines that go
+# Text first, comments aside: the 81 lines that go
 # are the label, the filter of the chart's groups, of infrared-platform and of
 # infrared-kubernetes, the sixteen rules' expressions (the two stale conformance
 # alerts' in two lines and four), the two of InfraredAPIMemoryHigh's, the seven
 # lines of InfraredModelKeyRefused's, the
 # four of InfraredDailyAuditFailed's (three and one), the three of
 # InfraredWorkflowStopped's (two and one), the three of
-# InfraredApplicationsNotAtRest's (two and one), the two of
+# InfraredApplicationsNotAtRest's (three and one), the two of
 # InfraredActorLeftBehind's, the two of InfraredGiteaCorrectionsRepeating's (one
 # and one), the three of InfraredRunsHeld's, the two of
 # InfraredWorkstationDegraded's, the three of
@@ -5766,9 +5808,9 @@ fi
 plane_app="registry/clusters/demo-pn/components/victoria-metrics-k8s-stack.yaml"
 plane_gone="$({ diff <(grep -v '^ *#' "$work/plane-off/$plane_app") <(grep -v '^ *#' "$work/plane-on/$plane_app") || true; } | { grep '^<' || true; })"
 if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] \
-  && [ "$(grep -c . <<<"$plane_gone")" = 80 ] \
+  && [ "$(grep -c . <<<"$plane_gone")" = 81 ] \
   && [ "$(grep -vcE '^< +(platform: demo-pn|extra_filters: \[.\{platform=~"demo-pn\|\.\*/\.\*\|"\}.\]|expr: .*platform="demo-pn".*|[^:]*platform="demo-pn".*|.*query (\(printf )?".*platform=\\"demo-pn\\".*)$' <<<"$plane_gone")" = 0 ] \
-  && [ "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-on/$plane_app" \
+  && [ "$(yq -o json -I0 '.spec.sources[1].helm.valuesObject' "$work/plane-on/$plane_app" \
         | jq -c -S 'def own: .params.extra_filters |= map(gsub("=~\"demo-mac\\|"; "=~\"demo-pn|"));
           del(.vmagent.additionalRemoteWrites, .vmagent.spec.remoteWriteSettings) | .vmagent.spec.externalLabels.platform = "demo-pn"
           | .defaultRules.group.spec |= own | .extraObjects |= map(if .kind == "VMRule" then .spec.groups |= map(own) else . end)
@@ -5778,9 +5820,9 @@ if [ "$(d3_diff "$work/plane-off" "$work/plane-on")" = "README.md $plane_app" ] 
               elif .kind == "VMRule" and .metadata.name == "infrared-kubernetes"
               then .spec.groups[0].rules |= map((.expr |= gsub("platform=\"demo-mac\""; "platform=\"demo-pn\""))
                 | .annotations |= map_values(gsub("platform=\\\\\"demo-mac\\\\\""; "platform=\\\"demo-pn\\\"")))
-              else . end)')" = "$(yq -o json -I0 '.spec.source.helm.valuesObject' "$work/plane-off/$plane_app" | jq -c -S .)" ] \
+              else . end)')" = "$(yq -o json -I0 '.spec.sources[1].helm.valuesObject' "$work/plane-off/$plane_app" | jq -c -S .)" ] \
   && ! grep -qE 'platform=~?\\?"demo-pn' "$work/plane-on/$plane_app" \
-  && [ "$(sel "$work/plane-off/$plane_app" '.spec.source.helm.valuesObject.vmagent | has("additionalRemoteWrites")')" = false ]; then
+  && [ "$(sel "$work/plane-off/$plane_app" '.spec.sources[1].helm.valuesObject.vmagent | has("additionalRemoteWrites")')" = false ]; then
   ok "plane-off: without a telemetry URL the stack is the one with it, but for the remote write, the platform name and the writes-failing rule; with one, no rule takes the cluster's name for the platform's"
 else
   bad "plane-off: the stack without a telemetry URL differs from the one with it beyond the remote write, the platform name and the writes-failing rule: $(d3_diff "$work/plane-off" "$work/plane-on"); $(head -6 <<<"$plane_gone")"
@@ -5868,13 +5910,28 @@ else
   bad "ghcr: kustomize build components/builds"
 fi
 
+# The dashboards are no values of the chart, so its tpl never reads them: a
+# legend names its labels as Grafana does, with nothing quoted for Helm.
+while read -r v uid want; do
+  legends="$(sel "$work/$v-built/victoria-metrics-k8s-stack.yaml" "select(.metadata.name == \"$uid-dashboard\") | .data[\"$uid.json\"]" \
+    | jq -r '[.panels[].targets[]?.legendFormat // empty] | unique | join("|")')"
+  if [[ "|$legends|" == *"$want"* ]] && ! grep -qE '`|\{\{ ' <<<"$legends"; then
+    ok "$v: the legends of the dashboard $uid name their labels as Grafana reads them"
+  else
+    bad "$v: the legends of the dashboard $uid are wrong: $legends"
+  fi
+done <<'EOF_LEGENDS'
+gateway infrared-edge-zones |{{infrared_zone}}|
+gateway infrared-fleet {{platform}}
+telemetry-metrics infrared-installs {{platform}} {{model}} {{kind}}
+EOF_LEGENDS
 # The monitoring stack's extraObjects go through the chart's tpl: render the
 # chart itself with the gateway variant's values, so a {{ }} quoted wrong
 # fails here and not in Argo CD. Skipped (and said) when the chart can't be
 # fetched.
 vmks_app="$work/gateway/registry/clusters/demo-gw/components/victoria-metrics-k8s-stack.yaml"
-vmks_version="$(yq -r '.spec.source.targetRevision' "$vmks_app")"
-yq '.spec.source.helm.valuesObject' "$vmks_app" >"$work/vmks-values.yaml"
+vmks_version="$(yq -r '.spec.sources[1].targetRevision' "$vmks_app")"
+yq '.spec.sources[1].helm.valuesObject' "$vmks_app" >"$work/vmks-values.yaml"
 if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io/helm-charts/ --version "$vmks_version" \
     --untar -d "$work/vmks-chart" >/dev/null 2>&1; then
   if helm template victoria-metrics-k8s-stack "$work/vmks-chart/victoria-metrics-k8s-stack" -n monitoring \
@@ -5882,25 +5939,10 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
     [ "$(yq -N -r 'select(.kind == "VMPodScrape" and .metadata.name == "edge-envoy") | .metadata.namespace' "$work/vmks.yaml")" = envoy-gateway-system ] \
       && [ "$(yq -N -r 'select(.kind == "VMPodScrape" and .metadata.name == "edge-envoy") | .spec.selector.matchLabels["gateway.envoyproxy.io/owning-gateway-name"] + "/" + .spec.selector.matchLabels["gateway.envoyproxy.io/owning-gateway-namespace"]' "$work/vmks.yaml")" = edge/envoy-gateway-system ] \
       && ok "gateway: the monitoring chart renders the Envoy scrape, of the edge's Envoy alone" || bad "gateway: no VMPodScrape edge-envoy from the monitoring chart"
-    [ "$(yq -N -r 'select(.metadata.name == "infrared-edge-zones-dashboard") | .data["infrared-edge-zones.json"]' "$work/vmks.yaml" \
-        | jq -r '[.panels[].targets[0].legendFormat] | unique | join(",")')" = '{{infrared_zone}}' ] \
-      && ok "gateway: the zones dashboard's legends survive the chart's tpl" || bad "gateway: the zones dashboard's legends are wrong after tpl"
-    # vmagent's external labels reach the VMAgent the chart makes, and the Fleet
-    # dashboard's legends (platform among them) survive the chart's tpl.
+    # vmagent's external labels reach the VMAgent the chart makes.
     [ "$(yq -N -r 'select(.kind == "VMAgent") | .spec.externalLabels | .cluster + "," + .platform' "$work/vmks.yaml")" = demo-gw,demo-gw ] \
       && ok "gateway: the monitoring chart gives vmagent the external labels cluster and platform" \
       || bad "gateway: the monitoring chart's VMAgent lacks the external labels cluster and platform"
-    fleet_legends="$(yq -N -r 'select(.metadata.name == "infrared-fleet-dashboard") | .data["infrared-fleet.json"]' "$work/vmks.yaml" \
-      | jq -r '[.panels[].targets[]?.legendFormat // empty] | unique | join("|")')"
-    case "$fleet_legends" in
-      *'{{platform}}'*) ;;
-      *) fleet_legends="" ;;
-    esac
-    if [ -n "$fleet_legends" ] && ! grep -q '`' <<<"$fleet_legends" && ! grep -q '{{ ' <<<"$fleet_legends"; then
-      ok "gateway: the Fleet dashboard's legends survive the chart's tpl"
-    else
-      bad "gateway: the Fleet dashboard's legends are wrong after tpl: $fleet_legends"
-    fi
     # Node labels copied onto kubelet series took them past VMSingle's 40.
     [ "$(yq -N -r 'select(.kind == "VMNodeScrape") | .spec.relabelConfigs[] | select(.action == "labelmap") | .regex' "$work/vmks.yaml" | wc -l | tr -d ' ')" = 0 ] \
       && [ "$(yq -N -r 'select(.kind == "VMNodeScrape") | .metadata.name' "$work/vmks.yaml" | wc -l | tr -d ' ')" -ge 2 ] \
@@ -5929,7 +5971,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
         = "$g_admin_env" ] \
       && [ -n "$g_ini" ] && ! grep -q 'basic_auth' <<<"$g_ini" \
       && [ -n "$(yq -N -r "$gm_hook" "$work/vmks.yaml")" ] \
-      && [ "$(yq -N -r "$gm_hook" "$work/vmks.yaml")" = "$(yq -r ".spec.source.helm.valuesObject.extraObjects[] | $gm_hook" "$vmks_app")" ] \
+      && [ "$(yq -N -r "$gm_hook" "$work/vmks.yaml")" = "$(yq -r ".spec.sources[1].helm.valuesObject.extraObjects[] | $gm_hook" "$vmks_app")" ] \
       && helm template victoria-metrics-k8s-stack "$work/vmks-chart/victoria-metrics-k8s-stack" -n monitoring \
         -f "$work/vmks-values.yaml" >"$work/vmks-2.yaml" 2>"$work/vmks-2.err" \
       && cmp -s "$work/vmks.yaml" "$work/vmks-2.yaml"; then
@@ -5942,7 +5984,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
   fi
   # The metrics' nightly copy, its script among the extraObjects, through the
   # chart's tpl on Google Cloud (variant gcs-gke).
-  yq '.spec.source.helm.valuesObject' "$work/gcs-gke/registry/clusters/demo-gk/components/victoria-metrics-k8s-stack.yaml" >"$work/vmks-gke-values.yaml"
+  yq '.spec.sources[1].helm.valuesObject' "$work/gcs-gke/registry/clusters/demo-gk/components/victoria-metrics-k8s-stack.yaml" >"$work/vmks-gke-values.yaml"
   if helm template victoria-metrics-k8s-stack "$work/vmks-chart/victoria-metrics-k8s-stack" -n monitoring \
       -f "$work/vmks-gke-values.yaml" >"$work/vmks-gke.yaml" 2>"$work/vmks-gke.err"; then
     [ "$(yq -N -r 'select(.kind == "CronJob" and .metadata.name == "metrics-backup") | .spec.jobTemplate.spec.template.spec.containers[0].args[0]' "$work/vmks-gke.yaml" \
@@ -6068,7 +6110,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
   # the values (its assertNoLeakedSecrets passes, the secret being outside
   # grafana.ini), writes the generic OAuth section into Grafana's ConfigMap,
   # and gives Grafana the client's secret from infrared-oidc-grafana.
-  yq '.spec.source.helm.valuesObject' "$oidc_vm" >"$work/vmks-oidc-values.yaml"
+  yq '.spec.sources[1].helm.valuesObject' "$oidc_vm" >"$work/vmks-oidc-values.yaml"
   if helm template victoria-metrics-k8s-stack "$work/vmks-chart/victoria-metrics-k8s-stack" -n monitoring \
       -f "$work/vmks-oidc-values.yaml" >"$work/vmks-oidc.yaml" 2>"$work/vmks-oidc.err"; then
     ini="$(yq -N -r 'select(.kind == "ConfigMap" and .metadata.name == "victoria-metrics-k8s-stack-grafana") | .data["grafana.ini"]' "$work/vmks-oidc.yaml")"
@@ -6092,9 +6134,8 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
   # tpl: vmagent gets VMSingle's write and the plane's, with the token;
   # Alertmanager mounts the operator's token and its config Secret holds the
   # root route; VMSingle gets the caps beside the chart's own argument; the
-  # platform rules' label templates and the installs dashboard's legends
-  # survive.
-  yq '.spec.source.helm.valuesObject' "$tele_stack" >"$work/vmks-plane-values.yaml"
+  # platform rules' label templates survive.
+  yq '.spec.sources[1].helm.valuesObject' "$tele_stack" >"$work/vmks-plane-values.yaml"
   if helm template victoria-metrics-k8s-stack "$work/vmks-chart/victoria-metrics-k8s-stack" -n monitoring \
       -f "$work/vmks-plane-values.yaml" >"$work/vmks-plane.yaml" 2>"$work/vmks-plane.err"; then
     [ "$(yq -N -o json -I0 'select(.kind == "VMAgent") | .spec.remoteWrite' "$work/vmks-plane.yaml" \
@@ -6140,17 +6181,6 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
             ([.[].annotations.action // empty | select(contains("`kubectl "))] | length)] | map(tostring) | join(" ")')" = "15 9 0 0 2" ] \
       && ok "telemetry-metrics: the platform rules' label templates survive the chart's tpl" \
       || bad "telemetry-metrics: the platform rules' label templates are wrong after tpl"
-    installs_legends="$(yq -N -r 'select(.metadata.name == "infrared-installs-dashboard") | .data["infrared-installs.json"]' "$work/vmks-plane.yaml" \
-      | jq -r '[.panels[].targets[]?.legendFormat // empty] | unique | join("|")')"
-    case "$installs_legends" in
-      *'{{platform}} {{model}} {{kind}}'*) ;;
-      *) installs_legends="" ;;
-    esac
-    if [ -n "$installs_legends" ] && ! grep -q '`' <<<"$installs_legends" && ! grep -q '{{ ' <<<"$installs_legends"; then
-      ok "telemetry-metrics: the installs dashboard's legends survive the chart's tpl"
-    else
-      bad "telemetry-metrics: the installs dashboard's legends are wrong after tpl: $installs_legends"
-    fi
   else
     bad "telemetry-metrics: helm template victoria-metrics-k8s-stack $vmks_version: $(head -c 300 "$work/vmks-plane.err")"
   fi
@@ -6164,7 +6194,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
   door_gke "$work/enforced-ne-gke" "${enforced_flags[@]}" -node-exporter-auth
   door_chart_ok=true
   for v in door-gke-base:demo-gk door-gke:demo-gk door-oidc:demo-oi enforced-ne-gke:demo-gk; do
-    yq '.spec.source.helm.valuesObject' "$work/${v%%:*}/registry/clusters/${v#*:}/components/victoria-metrics-k8s-stack.yaml" >"$work/vmks-${v%%:*}-values.yaml"
+    yq '.spec.sources[1].helm.valuesObject' "$work/${v%%:*}/registry/clusters/${v#*:}/components/victoria-metrics-k8s-stack.yaml" >"$work/vmks-${v%%:*}-values.yaml"
     if ! helm template victoria-metrics-k8s-stack "$work/vmks-chart/victoria-metrics-k8s-stack" -n monitoring \
         -f "$work/vmks-${v%%:*}-values.yaml" >"$work/vmks-${v%%:*}.yaml" 2>"$work/vmks-${v%%:*}.err"; then
       bad "metrics' door (${v%%:*}): helm template victoria-metrics-k8s-stack $vmks_version: $(head -c 300 "$work/vmks-${v%%:*}.err")"
@@ -6220,7 +6250,7 @@ if helm pull victoria-metrics-k8s-stack --repo https://victoriametrics.github.io
   # ExternalSecret comes through tpl. The copy of Grype's database's rules come
   # through tpl as vmalert's own templates, no Helm escape left, on the gateway
   # and on Google Cloud (gcs-gke), and only there is the cost at Cloud NAT's price.
-  yq '.spec.source.helm.valuesObject' "$work/alerts-slack-gw/registry/clusters/demo-gw/components/victoria-metrics-k8s-stack.yaml" >"$work/vmks-slack-values.yaml"
+  yq '.spec.sources[1].helm.valuesObject' "$work/alerts-slack-gw/registry/clusters/demo-gw/components/victoria-metrics-k8s-stack.yaml" >"$work/vmks-slack-values.yaml"
   if helm template victoria-metrics-k8s-stack "$work/vmks-chart/victoria-metrics-k8s-stack" -n monitoring \
       -f "$work/vmks-slack-values.yaml" >"$work/vmks-slack.yaml" 2>"$work/vmks-slack.err"; then
     vs="$work/vmks-slack.yaml"
