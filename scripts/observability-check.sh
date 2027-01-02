@@ -200,10 +200,14 @@ forward() {
   return 1
 }
 # grafana_login: curl's config, for stdin, that signs in as Grafana's admin
-# from its Secret; the password never reaches a command line or the output.
+# from its Secret (grafana-admin from GF_SECURITY_ADMIN_PASSWORD, or $GRAFANA
+# on a cluster not yet upgraded); the password never reaches a command line or
+# the output.
 grafana_login() {
-  local s
-  s="$(k -n "$MON" get secret "$GRAFANA" -o json)"
+  local name s
+  name="$(k -n "$MON" get deployment "$GRAFANA" -o json 2>/dev/null |
+    jq -r '.spec.template.spec.containers[] | select(.name == "grafana") | .env[]? | select(.name == "GF_SECURITY_ADMIN_PASSWORD") | .valueFrom.secretKeyRef.name // empty' 2>/dev/null || true)"
+  s="$(k -n "$MON" get secret "${name:-$GRAFANA}" -o json)"
   printf 'user = "'
   {
     jq -r '.data["admin-user"]' <<<"$s" | base64 -d
