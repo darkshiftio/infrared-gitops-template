@@ -1,0 +1,1065 @@
+# The installs dashboard (infrared-docs-internal ADR 0069, T10):
+# every install that registered with the plane, from ir install to
+# its first model call on Bedrock, by the platform label as the
+# Fleet dashboard. The series are the operator's install series
+# (infrared_install_info and the Installation's readiness and age;
+# counts of orgs, Products and people; cloud accounts by state; each
+# org's model provider; open Incidents), the API's request counter
+# for the sign-ins, and the step and model-call series by provider.
+# On the install's own Grafana it shows that install alone; on the
+# home every platform that writes. Counters use increase_pure over
+# the dashboard's range, so a new install's first hour counts from
+# its first sample; the table reads a week back, so an install that
+# went quiet stays listed with its last write's age.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infrared-installs-dashboard
+  namespace: monitoring
+  labels:
+    # Grafana's sidecar loads every ConfigMap so labelled in monitoring.
+    grafana_dashboard: "1"
+data:
+  infrared-installs.json: |
+    {
+      "uid": "infrared-installs",
+      "title": "New installs: install to first Bedrock run",
+      "tags": [
+        "infrared"
+      ],
+      "editable": true,
+      "schemaVersion": 39,
+      "version": 1,
+      "time": {
+        "from": "now-7d",
+        "to": "now"
+      },
+      "timezone": "browser",
+      "refresh": "1m",
+      "graphTooltip": 1,
+      "description": "Every install that registered with the plane, from ir install to its first model call on Bedrock (infrared-docs-internal ADR 0069 T10). First cut, 2026-11-05: the installs by release, cloud and provider; the funnel from Ready to the first sign-in, org, Product, cloud account, run and Bedrock call; Bedrock's calls, throttles, refusals, latency, tokens and cost; the open platform Incidents. On an install's own Grafana it shows that install alone; on the home every platform.",
+      "templating": {
+        "list": [
+          {
+            "name": "platform",
+            "label": "Platform",
+            "type": "query",
+            "query": {
+              "query": "label_values(up, platform)",
+              "refId": "var"
+            },
+            "definition": "label_values(up, platform)",
+            "multi": true,
+            "includeAll": true,
+            "allValue": ".*",
+            "current": {
+              "text": "All",
+              "value": "$__all"
+            },
+            "refresh": 2,
+            "sort": 1
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "row",
+          "title": "Installs: every platform that registered, by release, cloud and provider (the operator's install series)",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 2,
+          "type": "table",
+          "title": "Installs that wrote in the last 7 days",
+          "description": "One row per platform: the cluster's name, the platform release it runs, its cloud and edge, whether Bedrock is on, whether its Installation is Ready, its age since the Installation was made, and how long since its last series arrived here (its own scrape on the install's own Grafana; the plane's write path on the home).",
+          "gridPos": {
+            "x": 0,
+            "y": 1,
+            "w": 24,
+            "h": 10
+          },
+          "targets": [
+            {
+              "expr": "max by (platform, cluster, version, cloud, edge, bedrock) (last_over_time(infrared_install_info{platform=~\"$platform\"}[7d]))",
+              "legendFormat": "",
+              "refId": "A",
+              "format": "table",
+              "instant": true,
+              "range": false
+            },
+            {
+              "expr": "max by (platform) (last_over_time(infrared_installation_ready{platform=~\"$platform\"}[7d]))",
+              "legendFormat": "",
+              "refId": "B",
+              "format": "table",
+              "instant": true,
+              "range": false
+            },
+            {
+              "expr": "max by (platform) (time() - last_over_time(infrared_installation_created_timestamp_seconds{platform=~\"$platform\"}[7d]))",
+              "legendFormat": "",
+              "refId": "C",
+              "format": "table",
+              "instant": true,
+              "range": false
+            },
+            {
+              "expr": "max by (platform) (time() - timestamp(infrared_install_info{platform=~\"$platform\"}[7d]))",
+              "legendFormat": "",
+              "refId": "D",
+              "format": "table",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "transformations": [
+            {
+              "id": "joinByField",
+              "options": {
+                "byField": "platform",
+                "mode": "outer"
+              }
+            },
+            {
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "pattern": "^(platform|cluster|version|cloud|edge|bedrock|Value #[B-D])$"
+                }
+              }
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {},
+                "indexByName": {
+                  "platform": 0,
+                  "cluster": 1,
+                  "version": 2,
+                  "cloud": 3,
+                  "edge": 4,
+                  "bedrock": 5,
+                  "Value #B": 6,
+                  "Value #C": 7,
+                  "Value #D": 8
+                },
+                "renameByName": {
+                  "platform": "Platform",
+                  "cluster": "Cluster",
+                  "version": "Release",
+                  "cloud": "Cloud",
+                  "edge": "Edge",
+                  "bedrock": "Bedrock",
+                  "Value #B": "Ready",
+                  "Value #C": "Age",
+                  "Value #D": "Last write"
+                }
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "align": "auto",
+                "filterable": true
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Age"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "dtdurations"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Last write"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "dtdurations"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Ready"
+                },
+                "properties": [
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "value",
+                        "options": {
+                          "0": {
+                            "text": "not ready"
+                          },
+                          "1": {
+                            "text": "Ready"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false,
+              "reducer": [
+                "sum"
+              ],
+              "fields": ""
+            },
+            "sortBy": [
+              {
+                "displayName": "Age",
+                "desc": false
+              }
+            ]
+          }
+        },
+        {
+          "id": 3,
+          "type": "row",
+          "title": "The funnel: from Ready to the first Bedrock call, per platform",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 11,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "Ready",
+          "description": "The Installation's Ready condition (infrared_installation_ready).",
+          "gridPos": {
+            "x": 0,
+            "y": 12,
+            "w": 4,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "max by (platform) (infrared_installation_ready{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "not ready"
+                    },
+                    "1": {
+                      "text": "Ready"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 5,
+          "type": "stat",
+          "title": "Sign-ins over the range",
+          "description": "Completed sign-in round trips (the password sign-in's 200; Google's, GitHub's and a sign-in link's 302 back into the UI) over the dashboard's time range, from the API's request counter. A refused Google or GitHub sign-in answers 302 too, so this counts round trips, not successes.",
+          "gridPos": {
+            "x": 4,
+            "y": 12,
+            "w": 4,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform) (increase_pure(infrared_api_requests_total{platform=~\"$platform\", op=~\"login|complete-google-login|complete-github-login|redeem-sign-in-link\", status=~\"2..|3..\"}[$__range]))",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 6,
+          "type": "stat",
+          "title": "Orgs",
+          "description": "Organizations on the install, by count alone (infrared_orgs_total).",
+          "gridPos": {
+            "x": 8,
+            "y": 12,
+            "w": 4,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "max by (platform) (infrared_orgs_total{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 7,
+          "type": "stat",
+          "title": "Products",
+          "description": "Products on the install, by count alone (infrared_products_total).",
+          "gridPos": {
+            "x": 12,
+            "y": 12,
+            "w": 4,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "max by (platform) (infrared_products_total{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 8,
+          "type": "stat",
+          "title": "People",
+          "description": "People on the install, by count alone (infrared_humans_total).",
+          "gridPos": {
+            "x": 16,
+            "y": 12,
+            "w": 4,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "max by (platform) (infrared_humans_total{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 9,
+          "type": "stat",
+          "title": "Cloud accounts Verified",
+          "description": "CloudAccounts in state Verified, across the install's orgs (infrared_cloud_accounts).",
+          "gridPos": {
+            "x": 20,
+            "y": 12,
+            "w": 4,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform) (infrared_cloud_accounts{platform=~\"$platform\", state=\"Verified\"})",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 10,
+          "type": "stat",
+          "title": "Orgs on Bedrock",
+          "description": "Orgs whose model provider is Amazon Bedrock (infrared_org_model_provider).",
+          "gridPos": {
+            "x": 0,
+            "y": 17,
+            "w": 8,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform) (infrared_org_model_provider{platform=~\"$platform\", provider=\"bedrock\"})",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 11,
+          "type": "stat",
+          "title": "Step attempts over the range",
+          "description": "Agent step attempts over the dashboard's time range, every provider (infrared_step_attempts_total).",
+          "gridPos": {
+            "x": 8,
+            "y": 17,
+            "w": 8,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform) (increase_pure(infrared_step_attempts_total{platform=~\"$platform\"}[$__range]))",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 12,
+          "type": "stat",
+          "title": "Bedrock calls over the range",
+          "description": "Model calls forwarded to Bedrock over the dashboard's time range (infrared_model_calls_total): the first one is the funnel's end.",
+          "gridPos": {
+            "x": 16,
+            "y": 17,
+            "w": 8,
+            "h": 5
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform) (increase_pure(infrared_model_calls_total{platform=~\"$platform\", provider=\"bedrock\"}[$__range]))",
+              "legendFormat": "{{platform}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 13,
+          "type": "row",
+          "title": "Bedrock: calls, throttles, refusals, latency, tokens and cost (the runner's model calls, by the operator)",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 22,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 14,
+          "type": "timeseries",
+          "title": "Bedrock calls per hour, by platform and status",
+          "description": "Every call the runner's proxy forwarded to Bedrock, by the answer's status.",
+          "gridPos": {
+            "x": 0,
+            "y": 23,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, status) (increase_pure(infrared_model_calls_total{platform=~\"$platform\", provider=\"bedrock\"}[1h]))",
+              "legendFormat": "{{platform}} {{status}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 15,
+          "type": "timeseries",
+          "title": "Bedrock errors per hour, by platform and error",
+          "description": "Calls Bedrock refused or failed, by its error name.",
+          "gridPos": {
+            "x": 8,
+            "y": 23,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, error) (increase_pure(infrared_model_calls_total{platform=~\"$platform\", provider=\"bedrock\", error!=\"\"}[1h]))",
+              "legendFormat": "{{platform}} {{error}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 16,
+          "type": "timeseries",
+          "title": "Throttles (429) and refusals (403) per hour, by platform",
+          "description": "429 is ThrottlingException, the account's Bedrock quota for the model (the 5.5 quotas start at 0); 403 is AccessDeniedException, the role, the region or a model not enabled.",
+          "gridPos": {
+            "x": 16,
+            "y": 23,
+            "w": 8,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform) (increase_pure(infrared_model_calls_total{platform=~\"$platform\", provider=\"bedrock\", status=\"429\"}[1h]))",
+              "legendFormat": "{{platform}} throttled (429)",
+              "refId": "A"
+            },
+            {
+              "expr": "sum by (platform) (increase_pure(infrared_model_calls_total{platform=~\"$platform\", provider=\"bedrock\", status=\"403\"}[1h]))",
+              "legendFormat": "{{platform}} refused (403)",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 17,
+          "type": "timeseries",
+          "title": "Average Bedrock call latency over the last hour, by platform and model",
+          "description": "Seconds the forwarded calls took, summed, over the calls, per model.",
+          "gridPos": {
+            "x": 0,
+            "y": 31,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, model) (rate(infrared_model_call_seconds_total{platform=~\"$platform\", provider=\"bedrock\"}[1h])) / sum by (platform, model) (rate(infrared_model_calls_total{platform=~\"$platform\", provider=\"bedrock\"}[1h]))",
+              "legendFormat": "{{platform}} {{model}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 18,
+          "type": "timeseries",
+          "title": "Bedrock tokens per hour, by platform, model and kind",
+          "description": "Input, output and cache tokens of the steps that ran on Bedrock (infrared_step_tokens_total).",
+          "gridPos": {
+            "x": 12,
+            "y": 31,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, model, kind) (increase_pure(infrared_step_tokens_total{platform=~\"$platform\", provider=\"bedrock\"}[1h]))",
+              "legendFormat": "{{platform}} {{model}} {{kind}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 19,
+          "type": "timeseries",
+          "title": "Bedrock cost per hour, by platform and model (USD)",
+          "description": "The steps' cost on Bedrock at list price, as the runner estimates it (infrared_step_cost_usd_total).",
+          "gridPos": {
+            "x": 0,
+            "y": 39,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, model) (increase_pure(infrared_step_cost_usd_total{platform=~\"$platform\", provider=\"bedrock\"}[1h]))",
+              "legendFormat": "{{platform}} {{model}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 20,
+          "type": "timeseries",
+          "title": "Delivered and failed step attempts per hour, by platform and provider",
+          "description": "Where the funnel ends for a run: step attempts by outcome and provider, Bedrock beside the Anthropic API.",
+          "gridPos": {
+            "x": 12,
+            "y": 39,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, provider, outcome) (increase_pure(infrared_step_attempts_total{platform=~\"$platform\"}[1h]))",
+              "legendFormat": "{{platform}} {{provider}} {{outcome}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 21,
+          "type": "row",
+          "title": "Open platform incidents: the install's own alerts as Incidents (ADR 0069 T9)",
+          "collapsed": false,
+          "gridPos": {
+            "x": 0,
+            "y": 47,
+            "w": 24,
+            "h": 1
+          },
+          "panels": []
+        },
+        {
+          "id": 22,
+          "type": "stat",
+          "title": "Open incidents now, by platform and severity",
+          "description": "Incidents open on each install, by severity, the platform's own among them (infrared_incidents_open).",
+          "gridPos": {
+            "x": 0,
+            "y": 48,
+            "w": 8,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, severity) (infrared_incidents_open{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}} {{severity}}",
+              "refId": "A",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "colorMode": "none",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "orientation": "auto"
+          }
+        },
+        {
+          "id": 23,
+          "type": "timeseries",
+          "title": "Open incidents, by platform and org",
+          "description": "Incidents open over time, by the org they are on: the platform org's are the install's own.",
+          "gridPos": {
+            "x": 8,
+            "y": 48,
+            "w": 16,
+            "h": 7
+          },
+          "targets": [
+            {
+              "expr": "sum by (platform, org) (infrared_incidents_open{platform=~\"$platform\"})",
+              "legendFormat": "{{platform}} {{org}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        }
+      ]
+    }

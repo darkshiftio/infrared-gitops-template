@@ -1,0 +1,11 @@
+# The metrics stack's dashboards, which the `victoria-metrics-k8s-stack`
+# Application (wave 30) reads beside its chart (README, "An Application's
+# size"). Every object names its own namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - fleet-dashboard.yaml
+  - installs-dashboard.yaml
+[[- if eq .Edge "gateway" ]]
+  - edge-zones-dashboard.yaml
+[[- end ]]

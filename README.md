@@ -422,7 +422,7 @@ pull secret, existing Secrets, build registry, and the install's settings in
 | 23 | `substrate-actors` (the same) | `components/substrate-actors` | the same |
 | 25 | `kpack` | `components/kpack` (vendored `release-0.18.0.yaml`) | v0.18.0, its webhook's memory limit 512Mi, not upstream's 200Mi |
 | 26 | `builds` (only with `.BuildRegistry`) | `components/builds` | Paketo buildpacks and stack, and the buildpacks lifecycle 0.21.32, by digest |
-| 30 | `victoria-metrics-k8s-stack` | https://victoriametrics.github.io/helm-charts/; VMSingle keeps its data on a 10Gi claim of the default class, but on k3s with the stores on an `emptyDir` of up to 10Gi, each `.MetricsStorage` instead when it is set (see "Metrics with the stores" and "The metrics store's size"; on Google Cloud with a gcs backup bucket, copied there every night, see "The metrics' nightly copy") | 0.95.0, with the operator v0.75.2 by tag (the chart takes no digest), VictoriaMetrics v1.158.0 and Alertmanager v0.35.1 by tag (the operator reads their versions from it), and Grafana 13.4.0, k8s-sidecar 2.18.0, node-exporter v1.13.1 and kube-rbac-proxy v0.23.1 by digest, each ahead of the chart's own |
+| 30 | `victoria-metrics-k8s-stack` | https://victoriametrics.github.io/helm-charts/, beside `components/victoria-metrics-k8s-stack`, the dashboards (see "The dashboards"); VMSingle keeps its data on a 10Gi claim of the default class, but on k3s with the stores on an `emptyDir` of up to 10Gi, each `.MetricsStorage` instead when it is set (see "Metrics with the stores" and "The metrics store's size"; on Google Cloud with a gcs backup bucket, copied there every night, see "The metrics' nightly copy") | 0.95.0, with the operator v0.75.2 by tag (the chart takes no digest), VictoriaMetrics v1.158.0 and Alertmanager v0.35.1 by tag (the operator reads their versions from it), and Grafana 13.4.0, k8s-sidecar 2.18.0, node-exporter v1.13.1 and kube-rbac-proxy v0.23.1 by digest, each ahead of the chart's own |
 | 30 | `telemetry` (with `.Telemetry.URL`, and the metrics stack left out) | `components/telemetry`: one vmagent that remote-writes to that URL (see "The telemetry plane") | vmagent v1.158.0, by digest |
 | 40 | `infrared` | `.InfraredChartRepo` `infrared`, values from this repo's `registry/clusters/<cluster>/values/infrared.yaml` | `.InfraredChartVersion` |
 | 41 | `code-index` (with the code index's pin and `.ImageRegistry`) | `components/code-index`: Infrared's code index, Zoekt and the code service | `<ImageRegistry>/infrared-codeindex`, the pin in `.Images` |
@@ -539,6 +539,25 @@ layer:
 | 30 | observability |
 | 40 to 41 | Infrared adopting itself, then its code index and its cache |
 | 100 | Argo CD managing itself |
+
+### An Application's size
+
+A cluster stores no object over 1.5 MiB (etcd's limit). Argo CD keeps an
+Application's whole manifest, the chart's values with it, in the Application
+itself: once for each sync of its history (ten, or its `revisionHistoryLimit`),
+and six times more, as the spec, as what was last applied, as the operation
+under way, twice in that operation's state, and as what the cluster was compared
+to. So the metrics stack, with a history of three, holds nine copies, and every
+other Application sixteen. Past the limit Argo CD cannot write down that a sync
+has ended (`etcdserver: request is too large`), tries again every second and
+starts no other sync of that Application. What it holds goes on running, and it
+reads Synced and Healthy.
+
+So what is large and no value of the chart is a file under `components/<name>/`,
+which the Application reads as a source of its own beside the chart: the metrics
+stack's dashboards are. `make verify` refuses an Application that could grow
+past 1 MiB, and `InfraredApplicationsNotAtRest` tells of a sync that does not
+end (see "An install's own alerts").
 
 ### Builds
 
@@ -1833,8 +1852,8 @@ data directory, with VMSingle stopped. Elsewhere nothing of this renders.
 Every install is a platform of one telemetry plane (infrared-docs-internal ADR
 0044; every install writes, ADR 0069): its series carry the label `platform`,
 and the Fleet and installs dashboards (the ConfigMaps
-`infrared-fleet-dashboard` and `infrared-installs-dashboard`, in the metrics
-stack's values; see "The dashboards") group by it. Three shapes of install feed
+`infrared-fleet-dashboard` and `infrared-installs-dashboard`, beside the metrics
+stack's chart; see "The dashboards") group by it. Three shapes of install feed
 it.
 
 - **With the metrics stack,** vmagent sets `cluster` and `platform` on every
@@ -2091,7 +2110,7 @@ metrics' copy's `MetricsBackupStale` and `MetricsBackupNeverRan` carry
 | `InfraredModelKeyRefused` | Anthropic refused a model call of one of the install's own orgs (`secret!=""`), or of one that reaches Claude through the install's federation (`provider="anthropic-federated"`), and no agent step of that org on that same `secret` has succeeded since, by `org` and `secret`, at once: the operator's `infrared_model_calls_total` with the error `invalid_request_error` (a key out of credit, or over a spend limit), `authentication_error`, `permission_error` or `billing_error`, against `infrared_step_attempts_total{outcome="succeeded"}` | critical |
 | `InfraredDailyAuditFailed` | a step of the AgentWorkflow `daily-audit` failed in the last 25 hours, by `org`, at once: the operator's `infrared_step_attempts_total` with the outcome `failed` or `dead_lettered`. Not of an org that signed itself up, and not where Anthropic refused an audit's model call, which is the alert above | warning |
 | `InfraredWorkflowStopped` | one or more AgentWorkflows of an org stopped themselves on a Product (or as a whole), by `org`, at once: the operator's `infrared_workflow_tripped`, which is 1 for each `product` (empty when unscoped) whose circuit breaker holds the workflow, for too many runs in a day or too many failures in a row. Not of an org that signed itself up; its value is how many workflows | warning |
-| `InfraredApplicationsNotAtRest` | one or more of the install's own Argo CD Applications have not been in sync and healthy for 55 of the last 60 minutes, all of them in one alert: `argocd_app_info` (the scrape `argocd`) with a `sync_status` other than `Synced`, or a `health_status` other than `Healthy` or `Suspended`. Not an org's Products (the projects `products` and `org-<org>`), and not the sync of one a person took off automatic sync | warning |
+| `InfraredApplicationsNotAtRest` | one or more of the install's own Argo CD Applications have not come to rest for 55 of the last 60 minutes, all of them in one alert: `argocd_app_info` (the scrape `argocd`) with a `sync_status` other than `Synced`, a `health_status` other than `Healthy` or `Suspended`, or an `operation` (a sync or a deletion) that has not ended. Not an org's Products (the projects `products` and `org-<org>`), and not the sync of one a person took off automatic sync | warning |
 | `InfraredActorLeftBehind` | for an hour, more agent steps have held an actor of Agent Substrate's than runs are at work: the operator's `infrared_actor_pool_steps` above its `infrared_runs{phase="Running"}`; its value is how many steps | warning |
 | `InfraredGiteaCorrectionsRepeating` | the operator has set the same kind of setting of an org's Gitea steps user or team back more than 3 times in 3 hours, for 15 minutes: its `infrared_gitea_corrections_total`, by `object` (`steps_user`, `steps_team`, `team_member`, `team_repository`), one alert for each however many orgs; its value is how many orgs | warning |
 | `InfraredRunsHeld` | for an hour, runs of one of the install's own orgs have waited for something a person settles before their next agent step: the operator's `infrared_runs_held`, by `org` and `reason` (`BudgetExhausted`, `BudgetUnset`, `BillingHeld`), or, for every org at once and by `reason` alone, `LicenseRequired`; its value is how many runs. Not of an org that signed itself up | warning |
@@ -2186,13 +2205,17 @@ the operator that has the gauge, so with an older one the alert never fires.
 bring to rest: a manifest it cannot render, a field another writer keeps, a pod
 that never becomes ready. What was there goes on running, so nothing looks
 wrong, but no change arrives and nothing undoes a hand change. Before this, one
-that could not be rendered stood so for four weeks. The hour is counted for each
+that could not be rendered stood so for four weeks. A sync that never ends is one
+of them: Argo CD starts no other beside it, and the Application reads Synced and
+Healthy all the while, so the alert reads the operation that is under way too. A
+release's longest sync takes about 13 minutes. The hour is counted for each
 Application by itself, so a release that keeps one after the other busy fires
 nothing, and one that goes from one bad state into another does not begin anew.
 All of them are one alert, since a cause such as a repository that does not
 answer stops many: the `summary` counts them and the `description` names ten.
 Argo CD's own target is watched by the chart's `TargetDown`. The scrape keeps
-`argocd_app_info` alone, without the repository's address.
+`argocd_app_info` alone, without the repository's address or how the last sync
+ended.
 
 `InfraredActorLeftBehind` (workspace TODO 1527) is for an actor of Agent
 Substrate's that its run no longer knows. The operator ends a step's attempt with
@@ -2410,7 +2433,10 @@ Grafana's sidecar loads every ConfigMap in `monitoring` labelled
 `grafana_dashboard: "1"`; `make verify` checks that the keep lists (the
 telemetry component's and the stack's write relabeling) keep every series every
 dashboard names, so a panel for a family the lists drop fails there and not as
-an empty panel.
+an empty panel. The stack's own are files,
+`components/victoria-metrics-k8s-stack/<name>-dashboard.yaml`, which its
+Application reads beside the chart (see "An Application's size"). Helm never
+reads them, so a legend is written as Grafana takes it: `{{platform}}`.
 
 - **`infrared-fleet`** (`infrared-fleet-dashboard`, "Infrared fleet: every
   platform as one unit", ADR 0044 P10): every platform's numbers side by side.
