@@ -1277,7 +1277,8 @@ InfraredWorkstationSaveOverdue 30m max by (org) (last_over_time(infrared_worksta
     if [ "$(jq -r '.[] | .alert + " " + .for + " " + .expr' <<<"$station_rules")" = "$want_stations" ] \
       && jq -e 'all(.[]; (has("keep_firing_for") | not) and .labels == {severity: "warning", infrared_platform: "true", infrared_investigate: "false", infrared_slack: "true"}
           and (.annotations | keys) == ["description", "resolved", "summary"])
-          and [.[].annotations.description | gsub("\\s+"; " ") | if contains("kubectl -n ir-org-{{ `{{ $labels.org }}` }} get workstations -o wide") then "its" elif contains("kubectl get workstationplaces -o wide") then "places" else "none" end] == ["its", "places", "its"]' <<<"$station_rules" >/dev/null; then
+          and [.[].annotations.description | gsub("\\s+"; " ") | if contains("kubectl -n ir-org-{{ `{{ $labels.org }}` }} get workstations -o wide") then "its" elif contains("kubectl get workstationplaces -o wide") then "places" else "none" end] == ["its", "places", "its"]
+          and [.[1].annotations.summary | scan("eq \\$labels\\.reason \"([A-Za-z]+)\"")[0]] == ["PlaceNotReady", "LeftBehind"]' <<<"$station_rules" >/dev/null; then
       ok "$variant: managed workstations that wait for a person, a place of theirs that does, and a home that is not saved in time are alerts on platform $want_platform, one for a cause"
     else
       bad "$variant: the alerts on managed workstations are wrong: $station_rules"
